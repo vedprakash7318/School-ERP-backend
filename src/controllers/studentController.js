@@ -5,6 +5,7 @@ import {
   FeePayment,
   FeeStructure,
   School,
+  SubjectAssignment,
 } from '../models/index.js';
 import { numberToWords } from './feeController.js';
 import { getSchoolId } from '../utils/schoolHelper.js';
@@ -505,7 +506,10 @@ export const getStudentProfile = async (req, res, next) => {
 
     const [student, payments, school] = await Promise.all([
       Student.findOne({ _id: id, school: schoolId })
-        .populate('classRoom')
+        .populate({
+          path: 'classRoom',
+          populate: { path: 'classTeacher', select: 'name email phone designation' },
+        })
         .populate('academicSession'),
       FeePayment.find({ school: schoolId, student: id }).sort({ paymentDate: -1 }),
       School.findById(schoolId).select('name logo phone email address admissionPrefix code'),
@@ -525,9 +529,65 @@ export const getStudentProfile = async (req, res, next) => {
       });
     }
 
+    // Fetch subjects assigned to this classroom
+    let subjects = [];
+    if (student.classRoom) {
+      subjects = await SubjectAssignment.find({
+        school: schoolId,
+        classRoom: student.classRoom._id,
+      })
+        .populate('subject', 'name code')
+        .populate('staff', 'name designation phone');
+    }
+
     const totalPaid = payments.reduce((sum, p) => sum + (p.amountPaid || 0), 0);
     const totalAnnualFee = feeStructure ? feeStructure.totalAnnualFee : 0;
     const balanceDue = Math.max(0, totalAnnualFee - totalPaid);
+
+    const formattedPayments = payments.map((p) => {
+      const obj = p.toObject();
+      obj.amountInWords = numberToWords(obj.amountPaid);
+      return obj;
+    });
+
+    const fees = {
+      totalAnnualFee,
+      totalPaid,
+      pendingDue: balanceDue,
+      balanceDue,
+      isFullyPaid: balanceDue === 0,
+      payments: formattedPayments,
+      feeStructure,
+    };
+
+    const academics = {
+      classTeacher: student.classRoom?.classTeacher
+        ? {
+            name: student.classRoom.classTeacher.name,
+            email: student.classRoom.classTeacher.email,
+            phone: student.classRoom.classTeacher.phone,
+            designation: student.classRoom.classTeacher.designation,
+          }
+        : null,
+      subjects: subjects.map((sub) => ({
+        id: sub._id.toString(),
+        subject: sub.subject,
+        staff: sub.staff,
+        periodsPerWeek: sub.periodsPerWeek || 0,
+      })),
+    };
+
+    const idCard = {
+      schoolName: school?.name || 'School ERP',
+      schoolAddress: school?.address || '',
+      photo: student.photo || '',
+      studentName: `${student.firstName} ${student.lastName}`.trim(),
+      className: student.classRoom ? `${student.classRoom.name} - ${student.classRoom.section}` : 'N/A',
+      rollNo: student.rollNo,
+      admissionNo: student.admissionNo,
+      dob: student.dob ? new Date(student.dob).toLocaleDateString() : 'N/A',
+      parentPhone: student.parentPhone,
+    };
 
     res.status(200).json({
       success: true,
@@ -535,17 +595,16 @@ export const getStudentProfile = async (req, res, next) => {
         student,
         school,
         feeStructure,
-        payments: payments.map((p) => {
-          const obj = p.toObject();
-          obj.amountInWords = numberToWords(obj.amountPaid);
-          return obj;
-        }),
+        payments: formattedPayments,
         ledger: {
           totalAnnualFee,
           totalPaid,
           balanceDue,
           isFullyPaid: balanceDue === 0,
         },
+        fees,
+        academics,
+        idCard,
       },
     });
   } catch (error) {
