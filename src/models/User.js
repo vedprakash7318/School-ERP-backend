@@ -8,7 +8,7 @@ const userSchema = new mongoose.Schema(
     phone: { type: String, trim: true },
     role: {
       type: String,
-      enum: ['SUPER_ADMIN', 'SCHOOL_ADMIN', 'PRINCIPAL', 'STAFF'],
+      enum: ['SUPER_ADMIN', 'SCHOOL_ADMIN', 'PRINCIPAL', 'STAFF', 'TEACHER'],
       default: 'SCHOOL_ADMIN',
     },
     status: {

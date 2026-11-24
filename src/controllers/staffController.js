@@ -76,7 +76,7 @@ export const getStaffList = async (req, res, next) => {
   }
 };
 
-// 2. Create Staff Directly
+// 2. Create Staff Directly (Auto-enables Teacher/Staff Login by Email with Phone Number as Password)
 export const createStaff = async (req, res, next) => {
   try {
     const schoolId = getSchoolId(req);
@@ -100,12 +100,21 @@ export const createStaff = async (req, res, next) => {
       employeeCode,
     } = req.body;
 
-    if (!name || !phone || !designation) {
-      return res.status(400).json({
-        success: false,
-        message: 'Name, Phone number, and Designation are required.',
-      });
+    if (!name || !name.trim()) {
+      return res.status(400).json({ success: false, message: 'Full Name is required.' });
     }
+    if (!phone || !phone.trim()) {
+      return res.status(400).json({ success: false, message: 'Phone Number is required.' });
+    }
+    if (!email || !email.trim()) {
+      return res.status(400).json({ success: false, message: 'Email Address is required for teacher/staff login.' });
+    }
+    if (!designation || !designation.trim()) {
+      return res.status(400).json({ success: false, message: 'Designation is required.' });
+    }
+
+    const cleanEmail = email.toLowerCase().trim();
+    const cleanPhone = phone.trim();
 
     // Auto-generate employeeCode if not provided: EMP-YYYY-XXXX
     let code = employeeCode ? employeeCode.trim() : null;
@@ -119,8 +128,8 @@ export const createStaff = async (req, res, next) => {
       school: schoolId,
       employeeCode: code,
       name: name.trim(),
-      email: email ? email.toLowerCase().trim() : '',
-      phone: phone.trim(),
+      email: cleanEmail,
+      phone: cleanPhone,
       designation: designation.trim(),
       department: department ? department.trim() : '',
       qualification: qualification ? qualification.trim() : '',
@@ -136,17 +145,43 @@ export const createStaff = async (req, res, next) => {
       pfUan: pfUan || '',
     });
 
+    // Automatically create or update User Account for Login (Auto-password = Phone number)
+    let userAccount = await User.findOne({ email: cleanEmail });
+    if (!userAccount) {
+      const hashedPassword = await bcrypt.hash(cleanPhone, 10);
+      userAccount = await User.create({
+        name: name.trim(),
+        email: cleanEmail,
+        password: hashedPassword,
+        phone: cleanPhone,
+        role: 'STAFF',
+        status: status === 'ACTIVE' ? 'ACTIVE' : 'INACTIVE',
+        school: schoolId,
+        permissions: {
+          students: 'READ',
+          attendance: 'WRITE',
+          classes: 'READ',
+          subjects: 'READ',
+          fees: 'NONE',
+          staff: 'NONE',
+          sessions: 'READ',
+          settings: 'NONE',
+        },
+      });
+    }
+
     res.status(201).json({
       success: true,
-      message: 'Staff member created successfully',
+      message: `Staff member created successfully! Login enabled with Email: ${cleanEmail} and Password: ${cleanPhone}`,
       data: staffMember,
+      userCreated: Boolean(userAccount),
     });
   } catch (error) {
     next(error);
   }
 };
 
-// 3. Update Staff Details
+// 3. Update Staff Details (Syncs with User Login Account)
 export const updateStaff = async (req, res, next) => {
   try {
     const schoolId = getSchoolId(req);
@@ -165,6 +200,28 @@ export const updateStaff = async (req, res, next) => {
 
     if (!updated) {
       return res.status(404).json({ success: false, message: 'Staff member not found' });
+    }
+
+    // Sync with User Login Account if exists
+    if (updated.email) {
+      const existingUser = await User.findOne({ email: updated.email });
+      if (existingUser) {
+        existingUser.name = updated.name;
+        if (updated.phone) existingUser.phone = updated.phone;
+        if (updated.status) existingUser.status = updated.status === 'ACTIVE' ? 'ACTIVE' : 'INACTIVE';
+        await existingUser.save();
+      } else {
+        const hashedPassword = await bcrypt.hash(updated.phone || 'school123', 10);
+        await User.create({
+          name: updated.name,
+          email: updated.email,
+          password: hashedPassword,
+          phone: updated.phone || '',
+          role: 'STAFF',
+          status: updated.status === 'ACTIVE' ? 'ACTIVE' : 'INACTIVE',
+          school: schoolId,
+        });
+      }
     }
 
     res.status(200).json({
@@ -188,10 +245,11 @@ export const deleteStaff = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Staff member not found' });
     }
 
-    // Clean up assignments & class teacher pointers
+    // Clean up assignments, class teacher pointers & User login account
     await Promise.all([
       SubjectAssignment.deleteMany({ staff: id }),
       ClassRoom.updateMany({ classTeacher: id }, { classTeacher: null }),
+      staff.email ? User.findOneAndDelete({ email: staff.email.toLowerCase().trim() }) : Promise.resolve(),
     ]);
 
     res.status(200).json({

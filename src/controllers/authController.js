@@ -11,6 +11,7 @@ const getRoleTitle = (role) => {
     case 'PRINCIPAL':
       return 'Principal & Academic Head';
     case 'STAFF':
+    case 'TEACHER':
       return 'Teaching Staff';
     default:
       return role;
@@ -44,11 +45,11 @@ export const login = async (req, res, next) => {
       return res.status(401).json({ success: false, message: 'Invalid email or password' });
     }
 
-    // Determine subscription validity for school admins
+    // Determine subscription validity for school staff & admins
     let subscriptionInfo = null;
     let isSubscriptionActive = true;
 
-    if ((user.role === 'SCHOOL_ADMIN' || user.role === 'PRINCIPAL') && user.school) {
+    if (['SCHOOL_ADMIN', 'PRINCIPAL', 'STAFF', 'TEACHER'].includes(user.role) && user.school) {
       const activeSub = await SchoolSubscription.findOne({
         school: user.school._id,
         status: 'ACTIVE',

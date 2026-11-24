@@ -82,8 +82,8 @@ import {
 
 const router = express.Router();
 
-// Apply School Admin / Principal authentication
-router.use(authenticate, authorize('PRINCIPAL', 'SCHOOL_ADMIN', 'SUPER_ADMIN'));
+// Apply School Admin / Principal / Teacher authentication
+router.use(authenticate, authorize('PRINCIPAL', 'SCHOOL_ADMIN', 'SUPER_ADMIN', 'STAFF', 'TEACHER'));
 
 // Dashboard stats (always accessible)
 router.get('/dashboard', getSchoolDashboardStats);
