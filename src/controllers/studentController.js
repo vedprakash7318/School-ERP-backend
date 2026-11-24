@@ -66,6 +66,108 @@ export const getStudents = async (req, res, next) => {
   }
 };
 
+// Get Admission Metadata (Classes with Teachers, Next Roll No, Next Admission No, Class Fee Structure)
+export const getAdmissionMeta = async (req, res, next) => {
+  try {
+    const schoolId = getSchoolId(req);
+    const { classId } = req.query;
+
+    const [school, activeSession, classes] = await Promise.all([
+      School.findById(schoolId).select('name code admissionPrefix'),
+      AcademicSession.findOne({ school: schoolId, isActive: true }),
+      ClassRoom.find({ school: schoolId })
+        .sort({ name: 1, section: 1 })
+        .populate('classTeacher', 'name email phone designation')
+        .lean(),
+    ]);
+
+    // Next suggested admission number
+    const studentCount = await Student.countDocuments({ school: schoolId });
+    const prefix = school?.admissionPrefix || school?.code || 'DPS';
+    const year = new Date().getFullYear();
+    const nextAdmissionNo = `${prefix}-${year}-${String(studentCount + 1).padStart(4, '0')}`;
+
+    let nextRollNo = '1';
+    let selectedClassInfo = null;
+    let classFeeStructure = null;
+
+    if (classId) {
+      selectedClassInfo = classes.find((c) => c._id.toString() === classId.toString());
+
+      // Find max numeric rollNo in this class
+      const studentsInClass = await Student.find({ school: schoolId, classRoom: classId }).select('rollNo');
+      let maxRoll = 0;
+      for (const s of studentsInClass) {
+        const num = parseInt(s.rollNo, 10);
+        if (!isNaN(num) && num > maxRoll) maxRoll = num;
+      }
+      nextRollNo = String(maxRoll + 1);
+
+      // Find fee structure for this class name
+      if (selectedClassInfo) {
+        classFeeStructure = await FeeStructure.findOne({
+          school: schoolId,
+          className: selectedClassInfo.name,
+        }).lean();
+      }
+    }
+
+    res.status(200).json({
+      success: true,
+      data: {
+        classes: classes.map((c) => ({
+          id: c._id.toString(),
+          name: c.name,
+          section: c.section,
+          roomNumber: c.roomNumber,
+          capacity: c.capacity,
+          classTeacher: c.classTeacher
+            ? {
+                id: c.classTeacher._id.toString(),
+                name: c.classTeacher.name,
+                email: c.classTeacher.email,
+                phone: c.classTeacher.phone,
+                designation: c.classTeacher.designation,
+              }
+            : null,
+        })),
+        activeSession,
+        nextAdmissionNo,
+        nextRollNo,
+        selectedClassInfo: selectedClassInfo
+          ? {
+              id: selectedClassInfo._id.toString(),
+              name: selectedClassInfo.name,
+              section: selectedClassInfo.section,
+              roomNumber: selectedClassInfo.roomNumber,
+              capacity: selectedClassInfo.capacity,
+              classTeacher: selectedClassInfo.classTeacher
+                ? {
+                    id: selectedClassInfo.classTeacher._id.toString(),
+                    name: selectedClassInfo.classTeacher.name,
+                    email: selectedClassInfo.classTeacher.email,
+                    phone: selectedClassInfo.classTeacher.phone,
+                    designation: selectedClassInfo.classTeacher.designation,
+                  }
+                : null,
+            }
+          : null,
+        classFeeStructure: classFeeStructure
+          ? {
+              id: classFeeStructure._id.toString(),
+              className: classFeeStructure.className,
+              billingCycle: classFeeStructure.billingCycle,
+              totalAnnualFee: classFeeStructure.totalAnnualFee,
+              heads: classFeeStructure.heads,
+            }
+          : null,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 // Create Student (Admin Direct Admission)
 export const createStudent = async (req, res, next) => {
   try {
@@ -101,22 +203,65 @@ export const createStudent = async (req, res, next) => {
       status,
     } = req.body;
 
-    if (!classId || !admissionNo || !rollNo || !firstName || !lastName || !parentName || !parentPhone) {
+    // 1. Resolve Student Name
+    let finalFirstName = firstName ? firstName.trim() : '';
+    let finalLastName = lastName ? lastName.trim() : '';
+    const fullNameInput = req.body.name || req.body.fullName;
+    if ((!finalFirstName || !finalLastName) && fullNameInput) {
+      const parts = fullNameInput.trim().split(' ');
+      finalFirstName = parts[0] || 'Student';
+      finalLastName = parts.slice(1).join(' ') || '.';
+    }
+
+    // 2. Resolve Parent Details
+    const finalParentName = (parentName || req.body.fatherName || '').trim();
+    const finalParentPhone = (parentPhone || req.body.fatherMobile || '').trim();
+
+    // 3. Resolve Academic Session
+    let targetSessionId = academicSessionId;
+    if (!targetSessionId) {
+      const activeSess = await AcademicSession.findOne({ school: schoolId, isActive: true });
+      if (activeSess) targetSessionId = activeSess._id;
+    }
+
+    // 4. Resolve Admission / Registration No (Auto-generate if missing)
+    let finalAdmissionNo = (admissionNo || req.body.regis || '').trim();
+    if (!finalAdmissionNo) {
+      const school = await School.findById(schoolId);
+      const prefix = school?.admissionPrefix || school?.code || 'DPS';
+      const year = new Date().getFullYear();
+      const count = await Student.countDocuments({ school: schoolId });
+      finalAdmissionNo = `${prefix}-${year}-${String(count + 1).padStart(4, '0')}`;
+    }
+
+    // 5. Resolve Roll No (Auto-calculate next in class if missing)
+    let finalRollNo = (rollNo ? String(rollNo) : '').trim();
+    if (!finalRollNo && classId) {
+      const studentsInClass = await Student.find({ school: schoolId, classRoom: classId }).select('rollNo');
+      let maxRoll = 0;
+      for (const s of studentsInClass) {
+        const num = parseInt(s.rollNo, 10);
+        if (!isNaN(num) && num > maxRoll) maxRoll = num;
+      }
+      finalRollNo = String(maxRoll + 1);
+    }
+
+    if (!classId || !finalAdmissionNo || !finalRollNo || !finalFirstName || !finalParentName || !finalParentPhone) {
       return res.status(400).json({
         success: false,
-        message: 'Class, Admission No, Roll No, First/Last Name, Parent Name, and Parent Phone are required.',
+        message: 'Class, Student Name, Father Name, and Father Mobile are required.',
       });
     }
 
     // Check admissionNo uniqueness
     const existingAdm = await Student.findOne({
       school: schoolId,
-      admissionNo: admissionNo.trim(),
+      admissionNo: finalAdmissionNo,
     });
     if (existingAdm) {
       return res.status(400).json({
         success: false,
-        message: `Student with Admission No "${admissionNo}" already exists in this school.`,
+        message: `Student with Admission No "${finalAdmissionNo}" already exists in this school.`,
       });
     }
 
@@ -124,47 +269,73 @@ export const createStudent = async (req, res, next) => {
     const existingRoll = await Student.findOne({
       school: schoolId,
       classRoom: classId,
-      rollNo: rollNo.trim(),
+      rollNo: finalRollNo,
     });
     if (existingRoll) {
       return res.status(400).json({
         success: false,
-        message: `Roll No "${rollNo}" is already allocated to another student in this class.`,
+        message: `Roll No "${finalRollNo}" is already allocated to another student in this class.`,
       });
     }
 
-    // If no academic session provided, use active session
-    let targetSessionId = academicSessionId;
-    if (!targetSessionId) {
-      const activeSess = await AcademicSession.findOne({ school: schoolId, isActive: true });
-      if (activeSess) targetSessionId = activeSess._id;
+    // 6. Optionally create / save Fee Structure if submitted with admission
+    if (req.body.feeStructure && targetSessionId) {
+      const fsInput = req.body.feeStructure;
+      const targetClass = await ClassRoom.findById(classId);
+      if (targetClass && fsInput.heads && fsInput.heads.length > 0) {
+        const existingFs = await FeeStructure.findOne({
+          school: schoolId,
+          className: targetClass.name,
+          academicSession: targetSessionId,
+        });
+        if (!existingFs) {
+          let calculatedTotal = 0;
+          const formattedHeads = fsInput.heads.map((h) => {
+            const amt = parseFloat(h.amount) || 0;
+            const freq = parseInt(h.frequency) || 1;
+            calculatedTotal += amt * freq;
+            return { name: h.name.trim(), amount: amt, frequency: freq };
+          });
+          await FeeStructure.create({
+            school: schoolId,
+            className: targetClass.name,
+            academicSession: targetSessionId,
+            billingCycle: fsInput.billingCycle || 'MONTHLY',
+            totalAnnualFee: fsInput.totalAnnualFee || calculatedTotal,
+            heads: formattedHeads,
+          });
+        }
+      }
     }
 
     const student = await Student.create({
       school: schoolId,
       classRoom: classId,
       academicSession: targetSessionId || null,
-      admissionNo: admissionNo.trim(),
-      rollNo: rollNo.trim(),
-      firstName: firstName.trim(),
-      lastName: lastName.trim(),
+      admissionNo: finalAdmissionNo,
+      rollNo: finalRollNo,
+      firstName: finalFirstName,
+      lastName: finalLastName,
       gender: gender || 'MALE',
       dob: dob ? new Date(dob) : null,
       bloodGroup: bloodGroup || '',
       category: category || 'GENERAL',
       nationality: nationality || 'Indian',
       photo: photo || null,
-      parentName: parentName.trim(),
+      parentName: finalParentName,
       fatherOccupation: fatherOccupation || '',
       motherName: motherName || '',
       motherOccupation: motherOccupation || '',
-      parentPhone: parentPhone.trim(),
+      parentPhone: finalParentPhone,
       secondaryPhone: secondaryPhone || '',
       email: email ? email.toLowerCase().trim() : '',
       address: address || '',
-      previousSchool: previousSchool || '',
-      previousBoard: previousBoard || '',
-      previousMarks: previousMarks || '',
+      previousSchool: previousSchool || req.body.lastSchool || '',
+      previousBoard: previousBoard || req.body.lastClass || '',
+      previousMarks: previousMarks || req.body.lastDetails || req.body.lastPercentage || '',
+      lastClass: req.body.lastClass || previousBoard || '',
+      lastSchool: req.body.lastSchool || previousSchool || '',
+      lastDetails: req.body.lastDetails || req.body.lastPercentage || previousMarks || '',
       hasTC: Boolean(hasTC),
       healthNotes: healthNotes || '',
       documentsChecked: typeof documentsChecked === 'object' ? JSON.stringify(documentsChecked) : documentsChecked || '[]',

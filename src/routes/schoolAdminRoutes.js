@@ -57,6 +57,7 @@ import {
 // Students
 import {
   getStudents,
+  getAdmissionMeta,
   createStudent,
   updateStudent,
   deleteStudent,
@@ -101,6 +102,7 @@ router.use(checkActiveSubscription);
 
 // Student management
 router.get('/students', getStudents);
+router.get('/students/admission-meta', getAdmissionMeta);
 router.post('/students', createStudent);
 router.get('/students/:id/profile', getStudentProfile);
 router.put('/students/:id', updateStudent);
