@@ -71,6 +71,7 @@ import {
   changeAdminPassword,
   getSchoolUsers,
   createSchoolUser,
+  updateSchoolPrincipal,
 } from '../controllers/schoolSettingsController.js';
 
 const router = express.Router();
@@ -87,6 +88,7 @@ router.put('/settings', updateSchoolSettings);
 router.put('/settings/password', changeAdminPassword);
 router.get('/settings/users', getSchoolUsers);
 router.post('/settings/users', createSchoolUser);
+router.put('/settings/principal', updateSchoolPrincipal);
 
 // Academic Sessions
 router.get('/sessions', getSessions);

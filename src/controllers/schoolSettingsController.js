@@ -125,6 +125,20 @@ export const createSchoolUser = async (req, res, next) => {
       });
     }
 
+    // Enforce 1 Principal per school
+    if (role === 'PRINCIPAL') {
+      const existingPrincipal = await User.findOne({
+        school: schoolId,
+        role: 'PRINCIPAL',
+      });
+      if (existingPrincipal) {
+        return res.status(400).json({
+          success: false,
+          message: `This school already has an appointed Principal (${existingPrincipal.name}). Only one Principal is allowed per school. You can update the existing Principal.`,
+        });
+      }
+    }
+
     const existing = await User.findOne({ email: email.toLowerCase().trim() });
     if (existing) {
       return res.status(400).json({
@@ -155,6 +169,53 @@ export const createSchoolUser = async (req, res, next) => {
         email: newUser.email,
         phone: newUser.phone,
         role: newUser.role,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Update / Edit Appointed Principal (Only 1 Principal per School)
+export const updateSchoolPrincipal = async (req, res, next) => {
+  try {
+    const schoolId = getSchoolId(req);
+    const { name, email, phone, password, status } = req.body;
+
+    const principal = await User.findOne({ school: schoolId, role: 'PRINCIPAL' });
+    if (!principal) {
+      return res.status(404).json({ success: false, message: 'No Principal found to update for this school.' });
+    }
+
+    if (name) principal.name = name.trim();
+    if (email) {
+      const cleanEmail = email.toLowerCase().trim();
+      if (cleanEmail !== principal.email) {
+        const existing = await User.findOne({ email: cleanEmail, _id: { $ne: principal._id } });
+        if (existing) {
+          return res.status(400).json({ success: false, message: 'This email is already in use by another user.' });
+        }
+        principal.email = cleanEmail;
+      }
+    }
+    if (phone !== undefined) principal.phone = phone.trim();
+    if (status) principal.status = status;
+    if (password && password.trim()) {
+      principal.password = await bcrypt.hash(password.trim(), 10);
+    }
+
+    await principal.save();
+
+    res.status(200).json({
+      success: true,
+      message: 'Principal details updated successfully!',
+      data: {
+        id: principal._id,
+        name: principal.name,
+        email: principal.email,
+        phone: principal.phone,
+        role: principal.role,
+        status: principal.status,
       },
     });
   } catch (error) {
