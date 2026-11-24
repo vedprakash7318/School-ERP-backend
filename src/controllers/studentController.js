@@ -81,27 +81,53 @@ export const getAdmissionMeta = async (req, res, next) => {
         .lean(),
     ]);
 
-    // Next suggested admission number
-    const studentCount = await Student.countDocuments({ school: schoolId });
-    const prefix = school?.admissionPrefix || school?.code || 'DPS';
+    // Next sequential admission number (Format: ADM-YYYY-001, count-based)
     const year = new Date().getFullYear();
-    const nextAdmissionNo = `${prefix}-${year}-${String(studentCount + 1).padStart(4, '0')}`;
+    const prefix = school?.admissionPrefix || 'ADM';
+
+    const allStudentsInSchool = await Student.find({
+      school: schoolId,
+      status: { $ne: 'DELETED' },
+    }).select('admissionNo');
+
+    let maxAdmSeq = 0;
+    for (const s of allStudentsInSchool) {
+      if (s.admissionNo) {
+        const match = s.admissionNo.match(/(\d+)$/);
+        if (match) {
+          const num = parseInt(match[1], 10);
+          if (!isNaN(num) && num > maxAdmSeq) maxAdmSeq = num;
+        }
+      }
+    }
+    const nextAdmCount = Math.max(allStudentsInSchool.length, maxAdmSeq) + 1;
+    const nextAdmissionNo = `${prefix}-${year}-${String(nextAdmCount).padStart(3, '0')}`;
 
     let nextRollNo = '1';
+    let classStudentCount = 0;
     let selectedClassInfo = null;
     let classFeeStructure = null;
 
     if (classId) {
       selectedClassInfo = classes.find((c) => c._id.toString() === classId.toString());
 
-      // Find max numeric rollNo in this class
-      const studentsInClass = await Student.find({ school: schoolId, classRoom: classId }).select('rollNo');
+      // Count actual active students in this specific class
+      const studentsInClass = await Student.find({
+        school: schoolId,
+        classRoom: classId,
+        status: { $ne: 'DELETED' },
+      }).select('rollNo');
+
+      classStudentCount = studentsInClass.length;
+
+      // Find max numeric rollNo to prevent any collision
       let maxRoll = 0;
       for (const s of studentsInClass) {
         const num = parseInt(s.rollNo, 10);
         if (!isNaN(num) && num > maxRoll) maxRoll = num;
       }
-      nextRollNo = String(maxRoll + 1);
+      // If 10 students, next is 11
+      nextRollNo = String(Math.max(classStudentCount, maxRoll) + 1);
 
       // Find fee structure for this class name
       if (selectedClassInfo) {
@@ -134,6 +160,8 @@ export const getAdmissionMeta = async (req, res, next) => {
         activeSession,
         nextAdmissionNo,
         nextRollNo,
+        classStudentCount,
+        totalStudentsInSchool: allStudentsInSchool.length,
         selectedClassInfo: selectedClassInfo
           ? {
               id: selectedClassInfo._id.toString(),
@@ -228,22 +256,42 @@ export const createStudent = async (req, res, next) => {
     let finalAdmissionNo = (admissionNo || req.body.regis || '').trim();
     if (!finalAdmissionNo) {
       const school = await School.findById(schoolId);
-      const prefix = school?.admissionPrefix || school?.code || 'DPS';
+      const prefix = school?.admissionPrefix || 'ADM';
       const year = new Date().getFullYear();
-      const count = await Student.countDocuments({ school: schoolId });
-      finalAdmissionNo = `${prefix}-${year}-${String(count + 1).padStart(4, '0')}`;
+      const allStudentsInSchool = await Student.find({
+        school: schoolId,
+        status: { $ne: 'DELETED' },
+      }).select('admissionNo');
+
+      let maxAdmSeq = 0;
+      for (const s of allStudentsInSchool) {
+        if (s.admissionNo) {
+          const match = s.admissionNo.match(/(\d+)$/);
+          if (match) {
+            const num = parseInt(match[1], 10);
+            if (!isNaN(num) && num > maxAdmSeq) maxAdmSeq = num;
+          }
+        }
+      }
+      const nextAdmCount = Math.max(allStudentsInSchool.length, maxAdmSeq) + 1;
+      finalAdmissionNo = `${prefix}-${year}-${String(nextAdmCount).padStart(3, '0')}`;
     }
 
-    // 5. Resolve Roll No (Auto-calculate next in class if missing)
+    // 5. Resolve Roll No (Auto-calculate next in class if missing based on actual enrolled count)
     let finalRollNo = (rollNo ? String(rollNo) : '').trim();
     if (!finalRollNo && classId) {
-      const studentsInClass = await Student.find({ school: schoolId, classRoom: classId }).select('rollNo');
+      const studentsInClass = await Student.find({
+        school: schoolId,
+        classRoom: classId,
+        status: { $ne: 'DELETED' },
+      }).select('rollNo');
+
       let maxRoll = 0;
       for (const s of studentsInClass) {
         const num = parseInt(s.rollNo, 10);
         if (!isNaN(num) && num > maxRoll) maxRoll = num;
       }
-      finalRollNo = String(maxRoll + 1);
+      finalRollNo = String(Math.max(studentsInClass.length, maxRoll) + 1);
     }
 
     if (!classId || !finalAdmissionNo || !finalRollNo || !finalFirstName || !finalParentName || !finalParentPhone) {
