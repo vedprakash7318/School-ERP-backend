@@ -96,7 +96,7 @@ export const getSchoolUsers = async (req, res, next) => {
   try {
     const schoolId = getSchoolId(req);
     const users = await User.find({ school: schoolId })
-      .select('id name email phone role status createdAt')
+      .select('id name email phone role status permissions createdAt')
       .sort({ role: 1, createdAt: 1 });
 
     res.status(200).json({ success: true, data: users });
@@ -109,7 +109,7 @@ export const getSchoolUsers = async (req, res, next) => {
 export const createSchoolUser = async (req, res, next) => {
   try {
     const schoolId = getSchoolId(req);
-    const { name, email, phone, role, password } = req.body;
+    const { name, email, phone, role, password, permissions } = req.body;
 
     if (!name || !email || !role) {
       return res.status(400).json({
@@ -150,7 +150,7 @@ export const createSchoolUser = async (req, res, next) => {
     const initialPassword = password && password.trim() ? password.trim() : (phone ? phone.trim() : 'school123');
     const hashedPassword = await bcrypt.hash(initialPassword, 10);
 
-    const newUser = await User.create({
+    const userPayload = {
       school: schoolId,
       name: name.trim(),
       email: email.toLowerCase().trim(),
@@ -158,7 +158,13 @@ export const createSchoolUser = async (req, res, next) => {
       password: hashedPassword,
       role,
       status: 'ACTIVE',
-    });
+    };
+
+    if (permissions && typeof permissions === 'object') {
+      userPayload.permissions = permissions;
+    }
+
+    const newUser = await User.create(userPayload);
 
     res.status(201).json({
       success: true,
@@ -169,6 +175,7 @@ export const createSchoolUser = async (req, res, next) => {
         email: newUser.email,
         phone: newUser.phone,
         role: newUser.role,
+        permissions: newUser.permissions,
       },
     });
   } catch (error) {
@@ -180,7 +187,7 @@ export const createSchoolUser = async (req, res, next) => {
 export const updateSchoolPrincipal = async (req, res, next) => {
   try {
     const schoolId = getSchoolId(req);
-    const { name, email, phone, password, status } = req.body;
+    const { name, email, phone, password, status, permissions } = req.body;
 
     const principal = await User.findOne({ school: schoolId, role: 'PRINCIPAL' });
     if (!principal) {
@@ -203,12 +210,19 @@ export const updateSchoolPrincipal = async (req, res, next) => {
     if (password && password.trim()) {
       principal.password = await bcrypt.hash(password.trim(), 10);
     }
+    if (permissions && typeof permissions === 'object') {
+      principal.permissions = {
+        ...(principal.permissions ? (principal.permissions.toObject ? principal.permissions.toObject() : principal.permissions) : {}),
+        ...permissions,
+      };
+      principal.markModified('permissions');
+    }
 
     await principal.save();
 
     res.status(200).json({
       success: true,
-      message: 'Principal details updated successfully!',
+      message: 'Principal details & permissions updated successfully!',
       data: {
         id: principal._id,
         name: principal.name,
@@ -216,6 +230,7 @@ export const updateSchoolPrincipal = async (req, res, next) => {
         phone: principal.phone,
         role: principal.role,
         status: principal.status,
+        permissions: principal.permissions,
       },
     });
   } catch (error) {

@@ -85,6 +85,7 @@ export const login = async (req, res, next) => {
         roleTitle: getRoleTitle(user.role),
         phone: user.phone,
         status: user.status,
+        permissions: user.permissions || null,
         school: user.school
           ? {
               id: user.school.id || user.school._id,
@@ -117,6 +118,7 @@ export const getMe = async (req, res, next) => {
         roleTitle: getRoleTitle(user.role),
         phone: user.phone,
         status: user.status,
+        permissions: user.permissions || null,
         school: user.school
           ? {
               id: user.school.id || user.school._id,

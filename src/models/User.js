@@ -21,6 +21,16 @@ const userSchema = new mongoose.Schema(
       ref: 'School',
       default: null,
     },
+    permissions: {
+      students: { type: String, enum: ['NONE', 'READ', 'WRITE'], default: 'WRITE' },
+      fees: { type: String, enum: ['NONE', 'READ', 'WRITE'], default: 'WRITE' },
+      staff: { type: String, enum: ['NONE', 'READ', 'WRITE'], default: 'WRITE' },
+      classes: { type: String, enum: ['NONE', 'READ', 'WRITE'], default: 'WRITE' },
+      subjects: { type: String, enum: ['NONE', 'READ', 'WRITE'], default: 'WRITE' },
+      attendance: { type: String, enum: ['NONE', 'READ', 'WRITE'], default: 'WRITE' },
+      sessions: { type: String, enum: ['NONE', 'READ', 'WRITE'], default: 'READ' },
+      settings: { type: String, enum: ['NONE', 'READ', 'WRITE'], default: 'READ' },
+    },
   },
   {
     timestamps: true,
