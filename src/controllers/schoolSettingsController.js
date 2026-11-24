@@ -220,9 +220,13 @@ export const updateSchoolPrincipal = async (req, res, next) => {
 
     await principal.save();
 
+    const returnMsg = (password && !name && !email && !permissions)
+      ? 'Principal login password reset successfully!'
+      : 'Principal details & permissions updated successfully!';
+
     res.status(200).json({
       success: true,
-      message: 'Principal details & permissions updated successfully!',
+      message: returnMsg,
       data: {
         id: principal._id,
         name: principal.name,
