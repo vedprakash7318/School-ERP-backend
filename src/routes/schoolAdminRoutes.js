@@ -13,6 +13,7 @@ import {
 // Fee Management
 import {
   getFeeStructures,
+  getFeeStructureById,
   saveFeeStructure,
   deleteFeeStructure,
   collectFee,
@@ -24,6 +25,7 @@ import {
 // Staff & HR
 import {
   getStaffList,
+  getStaffById,
   createStaff,
   updateStaff,
   deleteStaff,
@@ -38,12 +40,14 @@ import {
 // Classes & Subjects
 import {
   getClasses,
+  getClassById,
   createClass,
   updateClass,
   deleteClass,
 } from '../controllers/classController.js';
 import {
   getSubjects,
+  getSubjectById,
   createSubject,
   updateSubject,
   deleteSubject,
@@ -57,6 +61,7 @@ import {
 // Students
 import {
   getStudents,
+  getStudentById,
   getAdmissionMeta,
   createStudent,
   updateStudent,
@@ -105,12 +110,14 @@ router.get('/students', getStudents);
 router.get('/students/admission-meta', getAdmissionMeta);
 router.post('/students', createStudent);
 router.get('/students/:id/profile', getStudentProfile);
+router.get('/students/:id', getStudentById);
 router.put('/students/:id', updateStudent);
 router.patch('/students/:id/approve', approveStudent);
 router.delete('/students/:id', deleteStudent);
 
 // Fee structures & accounting
 router.get('/fee-structures', getFeeStructures);
+router.get('/fee-structures/:id', getFeeStructureById);
 router.post('/fee-structures', saveFeeStructure);
 router.delete('/fee-structures/:id', deleteFeeStructure);
 router.post('/fees/collect', collectFee);
@@ -120,6 +127,7 @@ router.get('/fees/student-ledger/:studentId', getStudentFeeLedger);
 
 // Staff & HR
 router.get('/staff', getStaffList);
+router.get('/staff/:id', getStaffById);
 router.post('/staff', createStaff);
 router.put('/staff/:id', updateStaff);
 router.delete('/staff/:id', deleteStaff);
@@ -132,12 +140,14 @@ router.post('/departments', createDepartment);
 
 // Classes
 router.get('/classes', getClasses);
+router.get('/classes/:id', getClassById);
 router.post('/classes', createClass);
 router.put('/classes/:id', updateClass);
 router.delete('/classes/:id', deleteClass);
 
 // Subjects
 router.get('/subjects', getSubjects);
+router.get('/subjects/:id', getSubjectById);
 router.post('/subjects', createSubject);
 router.put('/subjects/:id', updateSubject);
 router.delete('/subjects/:id', deleteSubject);

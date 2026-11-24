@@ -330,3 +330,25 @@ export const getStudentFeeLedger = async (req, res, next) => {
     next(error);
   }
 };
+
+// Get single Fee Structure by ID
+export const getFeeStructureById = async (req, res, next) => {
+  try {
+    const schoolId = getSchoolId(req);
+    const { id } = req.params;
+
+    const structure = await FeeStructure.findOne({ _id: id, school: schoolId })
+      .populate('academicSession', 'name isActive');
+
+    if (!structure) {
+      return res.status(404).json({ success: false, message: 'Fee structure not found' });
+    }
+
+    res.status(200).json({
+      success: true,
+      data: structure,
+    });
+  } catch (error) {
+    next(error);
+  }
+};

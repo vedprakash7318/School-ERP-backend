@@ -173,3 +173,41 @@ export const deleteClass = async (req, res, next) => {
     next(error);
   }
 };
+
+// Get single Class by ID (with teacher, subject assignments, and student count)
+export const getClassById = async (req, res, next) => {
+  try {
+    const schoolId = getSchoolId(req);
+    const { id } = req.params;
+
+    const cls = await ClassRoom.findOne({ _id: id, school: schoolId })
+      .populate('classTeacher', 'name email phone designation')
+      .lean();
+
+    if (!cls) {
+      return res.status(404).json({ success: false, message: 'Class not found' });
+    }
+
+    const assignments = await SubjectAssignment.find({ classRoom: id, school: schoolId })
+      .populate('subject', 'name code type')
+      .populate('staff', 'name email phone designation')
+      .lean();
+
+    const studentCount = await Student.countDocuments({ classRoom: id });
+
+    res.status(200).json({
+      success: true,
+      data: {
+        ...cls,
+        id: cls._id.toString(),
+        assignments: assignments.map((a) => ({ ...a, id: a._id.toString() })),
+        _count: {
+          students: studentCount,
+          assignments: assignments.length,
+        },
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};

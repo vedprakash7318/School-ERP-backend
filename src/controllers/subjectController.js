@@ -153,3 +153,32 @@ export const deleteSubject = async (req, res, next) => {
     next(error);
   }
 };
+
+// Get single Subject by ID
+export const getSubjectById = async (req, res, next) => {
+  try {
+    const schoolId = getSchoolId(req);
+    const { id } = req.params;
+
+    const subject = await Subject.findOne({ _id: id, school: schoolId }).lean();
+    if (!subject) {
+      return res.status(404).json({ success: false, message: 'Subject not found' });
+    }
+
+    const assignments = await SubjectAssignment.find({ subject: id, school: schoolId })
+      .populate('classRoom', 'name section')
+      .populate('staff', 'name email phone designation')
+      .lean();
+
+    res.status(200).json({
+      success: true,
+      data: {
+        ...subject,
+        id: subject._id.toString(),
+        assignments: assignments.map((a) => ({ ...a, id: a._id.toString() })),
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};

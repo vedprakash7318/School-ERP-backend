@@ -552,3 +552,26 @@ export const getStudentProfile = async (req, res, next) => {
     next(error);
   }
 };
+
+// Get single Student by ID
+export const getStudentById = async (req, res, next) => {
+  try {
+    const schoolId = getSchoolId(req);
+    const { id } = req.params;
+
+    const student = await Student.findOne({ _id: id, school: schoolId })
+      .populate('classRoom')
+      .populate('academicSession');
+
+    if (!student) {
+      return res.status(404).json({ success: false, message: 'Student not found' });
+    }
+
+    res.status(200).json({
+      success: true,
+      data: student,
+    });
+  } catch (error) {
+    next(error);
+  }
+};

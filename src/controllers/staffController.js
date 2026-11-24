@@ -412,3 +412,26 @@ export const createDepartment = async (req, res, next) => {
     next(error);
   }
 };
+
+// 11. Get single Staff member by ID
+export const getStaffById = async (req, res, next) => {
+  try {
+    const schoolId = getSchoolId(req);
+    const { id } = req.params;
+
+    const staff = await Staff.findOne({ _id: id, school: schoolId })
+      .populate('department')
+      .populate('designation');
+
+    if (!staff) {
+      return res.status(404).json({ success: false, message: 'Staff member not found' });
+    }
+
+    res.status(200).json({
+      success: true,
+      data: staff,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
