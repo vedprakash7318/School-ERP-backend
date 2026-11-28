@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import {
   ClassRoom,
   Student,
@@ -119,6 +120,11 @@ export const updateClass = async (req, res, next) => {
   try {
     const schoolId = getSchoolId(req);
     const { id } = req.params;
+
+    if (!id || id === 'undefined' || !mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(404).json({ success: false, message: 'Class not found' });
+    }
+
     const { name, section, capacity, roomNumber, classTeacherId } = req.body;
 
     const dataToUpdate = {};
@@ -156,6 +162,10 @@ export const deleteClass = async (req, res, next) => {
     const schoolId = getSchoolId(req);
     const { id } = req.params;
 
+    if (!id || id === 'undefined' || !mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(404).json({ success: false, message: 'Class not found' });
+    }
+
     // Check if class has active students
     const studentCount = await Student.countDocuments({ classRoom: id });
     if (studentCount > 0) {
@@ -179,6 +189,10 @@ export const getClassById = async (req, res, next) => {
   try {
     const schoolId = getSchoolId(req);
     const { id } = req.params;
+
+    if (!id || id === 'undefined' || !mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(404).json({ success: false, message: 'Class not found' });
+    }
 
     const cls = await ClassRoom.findOne({ _id: id, school: schoolId })
       .populate('classTeacher', 'name email phone designation')

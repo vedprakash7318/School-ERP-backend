@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import {
   Student,
   ClassRoom,
@@ -24,8 +25,12 @@ export const getStudents = async (req, res, next) => {
     const skip = (page - 1) * limit;
 
     const query = { school: schoolId };
-    if (classId) query.classRoom = classId;
-    if (sessionId) query.academicSession = sessionId;
+    if (classId && classId !== 'undefined' && mongoose.Types.ObjectId.isValid(classId)) {
+      query.classRoom = classId;
+    }
+    if (sessionId && sessionId !== 'undefined' && mongoose.Types.ObjectId.isValid(sessionId)) {
+      query.academicSession = sessionId;
+    }
     if (status) {
       query.status = status;
     } else {
@@ -411,6 +416,11 @@ export const updateStudent = async (req, res, next) => {
   try {
     const schoolId = getSchoolId(req);
     const { id } = req.params;
+
+    if (!id || id === 'undefined' || !mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(404).json({ success: false, message: 'Student not found' });
+    }
+
     const updateData = { ...req.body };
 
     if (updateData.classId) {
@@ -456,6 +466,10 @@ export const deleteStudent = async (req, res, next) => {
     const schoolId = getSchoolId(req);
     const { id } = req.params;
 
+    if (!id || id === 'undefined' || !mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(404).json({ success: false, message: 'Student not found' });
+    }
+
     const student = await Student.findOneAndDelete({ _id: id, school: schoolId });
     if (!student) {
       return res.status(404).json({ success: false, message: 'Student not found' });
@@ -475,6 +489,10 @@ export const approveStudent = async (req, res, next) => {
   try {
     const schoolId = getSchoolId(req);
     const { id } = req.params;
+
+    if (!id || id === 'undefined' || !mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(404).json({ success: false, message: 'Student not found' });
+    }
 
     const student = await Student.findOneAndUpdate(
       { _id: id, school: schoolId, status: 'PENDING' },
@@ -503,6 +521,10 @@ export const getStudentProfile = async (req, res, next) => {
   try {
     const schoolId = getSchoolId(req);
     const { id } = req.params;
+
+    if (!id || id === 'undefined' || !mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(404).json({ success: false, message: 'Student not found' });
+    }
 
     const [student, payments, school] = await Promise.all([
       Student.findOne({ _id: id, school: schoolId })
@@ -617,6 +639,10 @@ export const getStudentById = async (req, res, next) => {
   try {
     const schoolId = getSchoolId(req);
     const { id } = req.params;
+
+    if (!id || id === 'undefined' || !mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(404).json({ success: false, message: 'Student not found' });
+    }
 
     const student = await Student.findOne({ _id: id, school: schoolId })
       .populate('classRoom')
