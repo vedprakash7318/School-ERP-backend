@@ -4,6 +4,7 @@ import {
   ClassRoom,
   Student,
   StaffApplication,
+  SchoolSubscription,
 } from '../models/index.js';
 
 // Get public school branding & config by slug (for :slug/login, :slug/admission, :slug/join-staff)
@@ -91,6 +92,20 @@ export const submitPublicAdmission = async (req, res, next) => {
     const school = await School.findOne({ slug: slug.toLowerCase().trim() });
     if (!school) {
       return res.status(404).json({ success: false, message: 'School not found' });
+    }
+
+    // Check school active subscription
+    const activeSub = await SchoolSubscription.findOne({
+      school: school._id,
+      status: 'ACTIVE',
+    }).sort({ endDate: -1 });
+
+    const isExpired = activeSub ? new Date(activeSub.endDate) < new Date() : true;
+    if (isExpired) {
+      return res.status(403).json({
+        success: false,
+        message: 'Online admissions are currently paused for this institution. Please contact school administration.',
+      });
     }
 
     if (!firstName || !lastName || !classId || !parentName || !parentPhone) {
@@ -184,6 +199,20 @@ export const submitPublicStaffApplication = async (req, res, next) => {
     const school = await School.findOne({ slug: slug.toLowerCase().trim() });
     if (!school) {
       return res.status(404).json({ success: false, message: 'School not found' });
+    }
+
+    // Check school active subscription
+    const activeSub = await SchoolSubscription.findOne({
+      school: school._id,
+      status: 'ACTIVE',
+    }).sort({ endDate: -1 });
+
+    const isExpired = activeSub ? new Date(activeSub.endDate) < new Date() : true;
+    if (isExpired) {
+      return res.status(403).json({
+        success: false,
+        message: 'Online admissions are currently paused for this institution. Please contact school administration.',
+      });
     }
 
     if (!name || !email || !phone) {

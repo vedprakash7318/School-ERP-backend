@@ -21,25 +21,22 @@ export const authenticate = async (req, res, next) => {
       return res.status(403).json({ success: false, message: 'Your account has been blocked. Please contact Super Admin.' });
     }
 
-    // If user belongs to a school, check school status
+    // If user belongs to a school, check school status and active subscription
     if (user.school) {
       if (user.school.status === 'BLOCKED') {
         return res.status(403).json({ success: false, message: 'Your school account is blocked. Contact support.' });
       }
 
-      // Check active subscription for school admin / principal
-      if (user.role === 'SCHOOL_ADMIN' || user.role === 'PRINCIPAL') {
-        const activeSub = await SchoolSubscription.findOne({
-          school: user.school._id,
-          status: 'ACTIVE',
-        })
-          .sort({ endDate: -1 })
-          .populate('plan');
+      const activeSub = await SchoolSubscription.findOne({
+        school: user.school._id || user.school,
+        status: 'ACTIVE',
+      })
+        .sort({ endDate: -1 })
+        .populate('plan');
 
-        const isExpired = activeSub ? new Date(activeSub.endDate) < new Date() : true;
-        req.subscription = activeSub;
-        req.isSubscriptionExpired = isExpired;
-      }
+      const isExpired = activeSub ? new Date(activeSub.endDate) < new Date() : true;
+      req.subscription = activeSub;
+      req.isSubscriptionExpired = isExpired;
     }
 
     req.user = user;
