@@ -65,10 +65,25 @@ export const checkActiveSubscription = (req, res, next) => {
   if (req.user?.role === 'SUPER_ADMIN') {
     return next();
   }
+
+  // Allow all read-only inspection methods (GET, HEAD, OPTIONS)
+  // This allows the school admin to view everything (students, ledger, classes, staff, receipts, etc.) even after subscription expiration!
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
+    return next();
+  }
+
+  // Allow admin password change if needed
+  if (req.path === '/settings/password') {
+    return next();
+  }
+
+  // For any write/mutation operation (POST, PUT, PATCH, DELETE):
   if (req.isSubscriptionExpired) {
     return res.status(402).json({
       success: false,
-      message: 'School subscription has expired or is inactive. Please renew subscription.',
+      isReadOnly: true,
+      message:
+        'Subscription Expired: School ERP is in Read-Only mode. All records can be viewed, but adding, editing, or deleting data is disabled until license renewal.',
     });
   }
   next();

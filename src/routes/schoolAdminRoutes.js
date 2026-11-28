@@ -85,6 +85,9 @@ const router = express.Router();
 // Apply School Admin / Principal / Teacher authentication
 router.use(authenticate, authorize('PRINCIPAL', 'SCHOOL_ADMIN', 'SUPER_ADMIN', 'STAFF', 'TEACHER'));
 
+// Subscription enforcement (Read-only for GET; Mutations blocked if subscription is expired)
+router.use(checkActiveSubscription);
+
 // Dashboard stats (always accessible)
 router.get('/dashboard', getSchoolDashboardStats);
 
@@ -101,9 +104,6 @@ router.get('/sessions', getSessions);
 router.post('/sessions', createSession);
 router.patch('/sessions/:id/activate', activateSession);
 router.delete('/sessions/:id', deleteSession);
-
-// Protected by active subscription check for operational writes
-router.use(checkActiveSubscription);
 
 // Student management
 router.get('/students', getStudents);
