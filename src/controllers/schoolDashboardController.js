@@ -37,14 +37,31 @@ export const getSchoolDashboardStats = async (req, res, next) => {
       ClassRoom.countDocuments({ school: schoolId }),
       Subject.countDocuments({ school: schoolId }),
       AcademicSession.findOne({ school: schoolId, isActive: true }),
-      SchoolSubscription.findOne({ school: schoolId, status: 'ACTIVE' })
-        .sort({ endDate: -1 })
+      SchoolSubscription.findOne({ school: schoolId })
+        .sort({ createdAt: -1 })
         .populate('plan'),
       FeePayment.find({
         school: schoolId,
         paymentDate: { $gte: startOfToday },
       }),
     ]);
+
+    let subData = null;
+    let isSubActive = false;
+    if (activeSubscription) {
+      const isExpired =
+        activeSubscription.status === 'EXPIRED' ||
+        new Date(activeSubscription.endDate) < new Date();
+      subData = {
+        ...activeSubscription.toObject(),
+        isExpired,
+        status: isExpired ? 'EXPIRED' : activeSubscription.status,
+      };
+      isSubActive = !isExpired && activeSubscription.status !== 'CANCELLED';
+      if (isExpired && activeSubscription.status !== 'EXPIRED') {
+        SchoolSubscription.updateOne({ _id: activeSubscription._id }, { status: 'EXPIRED' }).exec();
+      }
+    }
 
     const todayFeeCollection = todayPayments.reduce((sum, p) => sum + (p.amountPaid || 0), 0);
 
@@ -81,7 +98,8 @@ export const getSchoolDashboardStats = async (req, res, next) => {
         totalClasses,
         totalSubjects,
         activeSession,
-        subscription: activeSubscription,
+        subscription: subData,
+        isSubscriptionActive: isSubActive,
         todayFeeCollection,
         todayTransactionsCount: todayPayments.length,
         recentStudents,

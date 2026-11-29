@@ -14,13 +14,28 @@ export const getSchoolSettings = async (req, res, next) => {
 
     const subscription = await SchoolSubscription.findOne({
       school: schoolId,
-      status: 'ACTIVE',
     })
-      .sort({ endDate: -1 })
+      .sort({ createdAt: -1 })
       .populate('plan');
 
+    let subData = null;
+    if (subscription) {
+      const isExpired =
+        subscription.status === 'EXPIRED' || new Date(subscription.endDate) < new Date();
+      subData = {
+        ...subscription.toObject(),
+        isExpired,
+        status: isExpired ? 'EXPIRED' : subscription.status,
+      };
+      if (isExpired && subscription.status !== 'EXPIRED') {
+        SchoolSubscription.updateOne({ _id: subscription._id }, { status: 'EXPIRED' }).exec();
+      }
+    }
+
     const schoolData = school.toObject();
-    schoolData.subscriptions = subscription ? [subscription] : [];
+    schoolData.subscriptions = subData ? [subData] : [];
+    schoolData.isSubscriptionActive = subData ? !subData.isExpired : false;
+    schoolData.subscriptionStatus = subData ? subData.status : 'NO_PLAN';
 
     res.status(200).json({ success: true, data: schoolData });
   } catch (error) {

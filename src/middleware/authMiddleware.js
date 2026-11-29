@@ -27,15 +27,22 @@ export const authenticate = async (req, res, next) => {
         return res.status(403).json({ success: false, message: 'Your school account is blocked. Contact support.' });
       }
 
-      const activeSub = await SchoolSubscription.findOne({
+      const latestSub = await SchoolSubscription.findOne({
         school: user.school._id || user.school,
-        status: 'ACTIVE',
       })
-        .sort({ endDate: -1 })
+        .sort({ createdAt: -1 })
         .populate('plan');
 
-      const isExpired = activeSub ? new Date(activeSub.endDate) < new Date() : true;
-      req.subscription = activeSub;
+      const isExpired = latestSub
+        ? latestSub.status === 'EXPIRED' || new Date(latestSub.endDate) < new Date()
+        : true;
+      req.subscription = latestSub
+        ? {
+            ...latestSub.toObject(),
+            isExpired,
+            status: isExpired ? 'EXPIRED' : latestSub.status,
+          }
+        : null;
       req.isSubscriptionExpired = isExpired;
     }
 

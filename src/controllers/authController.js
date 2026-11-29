@@ -50,17 +50,22 @@ export const login = async (req, res, next) => {
     let isSubscriptionActive = true;
 
     if (['SCHOOL_ADMIN', 'PRINCIPAL', 'STAFF', 'TEACHER'].includes(user.role) && user.school) {
-      const activeSub = await SchoolSubscription.findOne({
+      const latestSub = await SchoolSubscription.findOne({
         school: user.school._id,
-        status: 'ACTIVE',
       })
-        .sort({ endDate: -1 })
+        .sort({ createdAt: -1 })
         .populate('plan');
 
-      if (!activeSub || new Date(activeSub.endDate) < new Date()) {
+      if (!latestSub || latestSub.status === 'EXPIRED' || new Date(latestSub.endDate) < new Date()) {
         isSubscriptionActive = false;
       }
-      subscriptionInfo = activeSub || null;
+      subscriptionInfo = latestSub
+        ? {
+            ...latestSub.toObject(),
+            isExpired: !isSubscriptionActive,
+            status: !isSubscriptionActive ? 'EXPIRED' : latestSub.status,
+          }
+        : null;
     }
 
     const token = jwt.sign(
