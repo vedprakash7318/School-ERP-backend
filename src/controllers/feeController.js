@@ -212,22 +212,27 @@ export const getFeeReceipts = async (req, res, next) => {
       ];
     }
 
-    const total = await FeePayment.countDocuments(query);
-    const payments = await FeePayment.find(query)
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .populate({
-        path: 'student',
-        select: 'firstName lastName admissionNo rollNo',
-        populate: { path: 'classRoom', select: 'name section' },
-      })
-      .populate('academicSession', 'name');
+    const [total, payments] = await Promise.all([
+      FeePayment.countDocuments(query),
+      FeePayment.find(query)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .populate({
+          path: 'student',
+          select: 'firstName lastName admissionNo rollNo',
+          populate: { path: 'classRoom', select: 'name section' },
+        })
+        .populate('academicSession', 'name')
+        .lean(),
+    ]);
 
     const dataWithWords = payments.map((p) => {
-      const obj = p.toObject();
-      obj.amountInWords = numberToWords(obj.amountPaid);
-      return obj;
+      return {
+        ...p,
+        id: p._id.toString(),
+        amountInWords: numberToWords(p.amountPaid),
+      };
     });
 
     res.status(200).json({

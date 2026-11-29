@@ -49,6 +49,8 @@ const schoolSubscriptionSchema = new mongoose.Schema(
 );
 
 schoolSubscriptionSchema.index({ school: 1, status: 1 });
+schoolSubscriptionSchema.index({ school: 1, status: 1, endDate: -1 });
+schoolSubscriptionSchema.index({ school: 1, createdAt: -1 });
 
 const SchoolSubscription = mongoose.model('SchoolSubscription', schoolSubscriptionSchema);
 export default SchoolSubscription;

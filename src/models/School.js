@@ -37,5 +37,8 @@ const schoolSchema = new mongoose.Schema(
   }
 );
 
+schoolSchema.index({ status: 1 });
+schoolSchema.index({ createdAt: -1 });
+
 const School = mongoose.model('School', schoolSchema);
 export default School;

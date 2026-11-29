@@ -39,6 +39,7 @@ const classRoomSchema = new mongoose.Schema(
 );
 
 classRoomSchema.index({ school: 1, name: 1, section: 1 }, { unique: true });
+classRoomSchema.index({ classTeacher: 1 });
 
 const ClassRoom = mongoose.model('ClassRoom', classRoomSchema);
 export default ClassRoom;

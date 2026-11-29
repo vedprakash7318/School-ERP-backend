@@ -59,5 +59,8 @@ userSchema.virtual('schoolId').get(function () {
   return this.school._id ? this.school._id.toString() : this.school.toString();
 });
 
+userSchema.index({ school: 1, role: 1 });
+userSchema.index({ school: 1, status: 1 });
+
 const User = mongoose.model('User', userSchema);
 export default User;

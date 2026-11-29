@@ -26,35 +26,49 @@ export const getClasses = async (req, res, next) => {
       ];
     }
 
-    const total = await ClassRoom.countDocuments(query);
-    const classesDocs = await ClassRoom.find(query)
-      .sort({ name: 1, section: 1 })
-      .skip(skip)
-      .limit(limit)
-      .populate('classTeacher', 'name email phone designation')
-      .lean();
+    const [total, classesDocs] = await Promise.all([
+      ClassRoom.countDocuments(query),
+      ClassRoom.find(query)
+        .sort({ name: 1, section: 1 })
+        .skip(skip)
+        .limit(limit)
+        .populate('classTeacher', 'name email phone designation')
+        .lean(),
+    ]);
 
-    const classes = await Promise.all(
-      classesDocs.map(async (cls) => {
-        const [studentCount, assignments] = await Promise.all([
-          Student.countDocuments({ classRoom: cls._id }),
-          SubjectAssignment.find({ classRoom: cls._id })
-            .populate('subject', 'name code type')
-            .populate('staff', 'name email phone designation')
-            .lean(),
-        ]);
+    const classIds = classesDocs.map((c) => c._id);
+    const [allStudentCounts, allAssignments] = await Promise.all([
+      Student.aggregate([
+        { $match: { classRoom: { $in: classIds } } },
+        { $group: { _id: '$classRoom', count: { $sum: 1 } } },
+      ]),
+      SubjectAssignment.find({ classRoom: { $in: classIds } })
+        .populate('subject', 'name code type')
+        .populate('staff', 'name email phone designation')
+        .lean(),
+    ]);
 
-        return {
-          ...cls,
-          id: cls._id.toString(),
-          assignments: assignments.map((a) => ({ ...a, id: a._id.toString() })),
-          _count: {
-            students: studentCount,
-            assignments: assignments.length,
-          },
-        };
-      })
-    );
+    const countByClass = {};
+    allStudentCounts.forEach((s) => {
+      countByClass[s._id.toString()] = s.count;
+    });
+
+    const assignmentsByClass = {};
+    allAssignments.forEach((a) => {
+      const cid = a.classRoom ? a.classRoom.toString() : '';
+      if (!assignmentsByClass[cid]) assignmentsByClass[cid] = [];
+      assignmentsByClass[cid].push({ ...a, id: a._id.toString() });
+    });
+
+    const classes = classesDocs.map((cls) => ({
+      ...cls,
+      id: cls._id.toString(),
+      assignments: assignmentsByClass[cls._id.toString()] || [],
+      _count: {
+        students: countByClass[cls._id.toString()] || 0,
+        assignments: (assignmentsByClass[cls._id.toString()] || []).length,
+      },
+    }));
 
     res.status(200).json({
       success: true,

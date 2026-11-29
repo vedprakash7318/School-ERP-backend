@@ -35,31 +35,46 @@ export const getStaffList = async (req, res, next) => {
       ];
     }
 
-    const total = await Staff.countDocuments(query);
-    const staffDocs = await Staff.find(query)
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .lean();
+    const [total, staffDocs] = await Promise.all([
+      Staff.countDocuments(query),
+      Staff.find(query)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+    ]);
 
-    const staff = await Promise.all(
-      staffDocs.map(async (member) => {
-        const [assignments, classesTaught] = await Promise.all([
-          SubjectAssignment.find({ staff: member._id })
-            .populate('classRoom', 'name section')
-            .populate('subject', 'name code')
-            .lean(),
-          ClassRoom.find({ classTeacher: member._id }).select('name section').lean(),
-        ]);
+    const staffIds = staffDocs.map((s) => s._id);
+    const [allAssignments, allClassesTaught] = await Promise.all([
+      SubjectAssignment.find({ staff: { $in: staffIds } })
+        .populate('classRoom', 'name section')
+        .populate('subject', 'name code')
+        .lean(),
+      ClassRoom.find({ classTeacher: { $in: staffIds } })
+        .select('name section classTeacher')
+        .lean(),
+    ]);
 
-        return {
-          ...member,
-          id: member._id.toString(),
-          assignments: assignments.map((a) => ({ ...a, id: a._id.toString() })),
-          classesTaught: classesTaught.map((c) => ({ ...c, id: c._id.toString() })),
-        };
-      })
-    );
+    const assignmentsByStaff = {};
+    allAssignments.forEach((a) => {
+      const sid = a.staff ? a.staff.toString() : '';
+      if (!assignmentsByStaff[sid]) assignmentsByStaff[sid] = [];
+      assignmentsByStaff[sid].push({ ...a, id: a._id.toString() });
+    });
+
+    const classesByStaff = {};
+    allClassesTaught.forEach((c) => {
+      const sid = c.classTeacher ? c.classTeacher.toString() : '';
+      if (!classesByStaff[sid]) classesByStaff[sid] = [];
+      classesByStaff[sid].push({ ...c, id: c._id.toString() });
+    });
+
+    const staff = staffDocs.map((member) => ({
+      ...member,
+      id: member._id.toString(),
+      assignments: assignmentsByStaff[member._id.toString()] || [],
+      classesTaught: classesByStaff[member._id.toString()] || [],
+    }));
 
     res.status(200).json({
       success: true,

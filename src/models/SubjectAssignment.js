@@ -48,6 +48,7 @@ const subjectAssignmentSchema = new mongoose.Schema(
 );
 
 subjectAssignmentSchema.index({ school: 1, classRoom: 1, subject: 1 }, { unique: true });
+subjectAssignmentSchema.index({ staff: 1 });
 
 const SubjectAssignment = mongoose.model('SubjectAssignment', subjectAssignmentSchema);
 export default SubjectAssignment;

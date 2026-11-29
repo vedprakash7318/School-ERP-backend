@@ -49,13 +49,26 @@ export const getStudents = async (req, res, next) => {
       ];
     }
 
-    const total = await Student.countDocuments(query);
-    const students = await Student.find(query)
-      .sort({ classRoom: 1, rollNo: 1 })
-      .skip(skip)
-      .limit(limit)
-      .populate('classRoom', 'name section')
-      .populate('academicSession', 'name');
+    const [total, rawStudents] = await Promise.all([
+      Student.countDocuments(query),
+      Student.find(query)
+        .sort({ classRoom: 1, rollNo: 1 })
+        .skip(skip)
+        .limit(limit)
+        .populate('classRoom', 'name section')
+        .populate('academicSession', 'name')
+        .lean(),
+    ]);
+
+    const students = rawStudents.map((s) => ({
+      ...s,
+      id: s._id.toString(),
+      schoolId: s.school ? s.school.toString() : null,
+      classId: s.classRoom?._id ? s.classRoom._id.toString() : s.classRoom?.toString(),
+      academicSessionId: s.academicSession?._id
+        ? s.academicSession._id.toString()
+        : s.academicSession?.toString(),
+    }));
 
     res.status(200).json({
       success: true,

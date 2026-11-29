@@ -123,6 +123,12 @@ export const assignSubscription = async (req, res, next) => {
     const endDate = new Date();
     endDate.setDate(startDate.getDate() + plan.durationDays);
 
+    // Mark previous active subscriptions for this school as EXPIRED
+    await SchoolSubscription.updateMany(
+      { school: schoolId, status: 'ACTIVE' },
+      { status: 'EXPIRED' }
+    );
+
     const subscription = await SchoolSubscription.create({
       school: schoolId,
       plan: planId,

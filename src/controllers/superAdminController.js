@@ -22,7 +22,14 @@ export const getAllSchools = async (req, res, next) => {
 
     const query = {};
     if (status) {
-      query.status = status;
+      if (status === 'EXPIRED') {
+        const expiredSubSchoolIds = await SchoolSubscription.distinct('school', {
+          $or: [{ status: 'EXPIRED' }, { endDate: { $lt: new Date() } }],
+        });
+        query._id = { $in: expiredSubSchoolIds };
+      } else {
+        query.status = status;
+      }
     }
     if (search) {
       const regex = new RegExp(search, 'i');
@@ -64,11 +71,32 @@ export const getAllSchools = async (req, res, next) => {
             ClassRoom.countDocuments({ school: school._id }),
           ]);
 
+        let subObj = null;
+        let isSubscriptionActive = false;
+        let subscriptionStatus = 'NO_PLAN';
+
+        if (subscription) {
+          const isExpired = new Date(subscription.endDate) < new Date();
+          isSubscriptionActive = !isExpired && subscription.status !== 'CANCELLED';
+          subscriptionStatus = isExpired ? 'EXPIRED' : subscription.status;
+          subObj = {
+            ...subscription,
+            id: subscription._id.toString(),
+            isExpired,
+            status: subscriptionStatus,
+          };
+          if (isExpired && subscription.status === 'ACTIVE') {
+            SchoolSubscription.updateOne({ _id: subscription._id }, { status: 'EXPIRED' }).exec();
+          }
+        }
+
         return {
           ...school,
           id: school._id.toString(),
           users: users.map((u) => ({ ...u, id: u._id.toString() })),
-          subscriptions: subscription ? [{ ...subscription, id: subscription._id.toString() }] : [],
+          subscriptions: subObj ? [subObj] : [],
+          isSubscriptionActive,
+          subscriptionStatus,
           sessions: activeSession ? [{ ...activeSession, id: activeSession._id.toString() }] : [],
           _count: {
             students: studentCount,
@@ -414,10 +442,31 @@ export const getSuperAdminDashboardStats = async (req, res, next) => {
           Staff.countDocuments({ school: school._id }),
         ]);
 
+        let subObj = null;
+        let isSubscriptionActive = false;
+        let subscriptionStatus = 'NO_PLAN';
+
+        if (sub) {
+          const isExpired = new Date(sub.endDate) < new Date();
+          isSubscriptionActive = !isExpired && sub.status !== 'CANCELLED';
+          subscriptionStatus = isExpired ? 'EXPIRED' : sub.status;
+          subObj = {
+            ...sub,
+            id: sub._id.toString(),
+            isExpired,
+            status: subscriptionStatus,
+          };
+          if (isExpired && sub.status === 'ACTIVE') {
+            SchoolSubscription.updateOne({ _id: sub._id }, { status: 'EXPIRED' }).exec();
+          }
+        }
+
         return {
           ...school,
           id: school._id.toString(),
-          subscriptions: sub ? [sub] : [],
+          isSubscriptionActive,
+          subscriptionStatus,
+          subscriptions: subObj ? [subObj] : [],
           _count: { students: studentCount, staffMembers: staffCount },
         };
       })

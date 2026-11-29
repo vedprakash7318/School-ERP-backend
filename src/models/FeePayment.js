@@ -51,6 +51,9 @@ const feePaymentSchema = new mongoose.Schema(
 );
 
 feePaymentSchema.index({ school: 1, receiptNo: 1 }, { unique: true });
+feePaymentSchema.index({ school: 1, student: 1, paymentDate: -1 });
+feePaymentSchema.index({ school: 1, paymentDate: -1 });
+feePaymentSchema.index({ school: 1, createdAt: -1 });
 
 const FeePayment = mongoose.model('FeePayment', feePaymentSchema);
 export default FeePayment;
