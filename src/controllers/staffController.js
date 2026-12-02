@@ -173,13 +173,13 @@ export const createStaff = async (req, res, next) => {
         status: status === 'ACTIVE' ? 'ACTIVE' : 'INACTIVE',
         school: schoolId,
         permissions: {
-          students: 'READ',
-          attendance: 'WRITE',
-          classes: 'READ',
-          subjects: 'READ',
+          students: 'NONE',
+          attendance: 'NONE',
+          classes: 'NONE',
+          subjects: 'NONE',
           fees: 'NONE',
           staff: 'NONE',
-          sessions: 'READ',
+          sessions: 'NONE',
           settings: 'NONE',
         },
       });

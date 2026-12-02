@@ -53,14 +53,12 @@ export const canManageAttendance = (user) => {
   if (!user) return false;
   if (['SUPER_ADMIN', 'SCHOOL_ADMIN'].includes(user.role)) return true;
   if (user.role === 'PRINCIPAL' && user.permissions?.attendance !== 'NONE') return true;
-  return ['READ', 'WRITE'].includes(user.permissions?.attendance);
+  return false;
 };
 
 export const canUpdateMarkedAttendance = (user) => {
   if (!user) return false;
-  if (['SUPER_ADMIN', 'SCHOOL_ADMIN'].includes(user.role)) return true;
-  if (user.role === 'PRINCIPAL') return false; // Principal cannot edit marked attendance
-  return user.permissions?.attendance === 'WRITE';
+  return ['SUPER_ADMIN', 'SCHOOL_ADMIN'].includes(user.role);
 };
 
 export const resolveStaffForUser = async (schoolId, user) => {
@@ -157,13 +155,13 @@ export const getAttendanceConfig = async (req, res, next) => {
   }
 };
 
-// 2. Update Attendance Config (Admin / Permitted only)
+// 2. Update Attendance Config (Admin only)
 export const updateAttendanceConfig = async (req, res, next) => {
   try {
-    if (!canUpdateMarkedAttendance(req.user) && req.user?.role !== 'PRINCIPAL') {
+    if (!['SUPER_ADMIN', 'SCHOOL_ADMIN'].includes(req.user?.role)) {
       return res.status(403).json({
         success: false,
-        message: 'You do not have permission to update attendance settings.',
+        message: 'Only School Admin can update attendance location and working hours.',
       });
     }
 
