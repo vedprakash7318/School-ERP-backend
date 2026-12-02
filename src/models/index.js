@@ -13,6 +13,8 @@ import FeeStructure from './FeeStructure.js';
 import FeePayment from './FeePayment.js';
 import Department from './Department.js';
 import Designation from './Designation.js';
+import StaffAttendance from './StaffAttendance.js';
+import AttendanceCalendarDay from './AttendanceCalendarDay.js';
 
 export {
   User,
@@ -30,4 +32,6 @@ export {
   FeePayment,
   Department,
   Designation,
+  StaffAttendance,
+  AttendanceCalendarDay,
 };

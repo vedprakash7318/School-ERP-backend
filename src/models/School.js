@@ -17,6 +17,13 @@ const schoolSchema = new mongoose.Schema(
       enum: ['ACTIVE', 'SUSPENDED', 'BLOCKED'],
       default: 'ACTIVE',
     },
+    attendanceSettings: {
+      latitude: { type: Number, default: null },
+      longitude: { type: Number, default: null },
+      radiusMeters: { type: Number, default: 50 },
+      locationName: { type: String, trim: true, default: '' },
+      enforceSingleDevice: { type: Boolean, default: true },
+    },
   },
   {
     timestamps: true,

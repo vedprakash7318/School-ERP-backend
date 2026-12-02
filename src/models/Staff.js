@@ -28,6 +28,9 @@ const staffSchema = new mongoose.Schema(
     accountNo: { type: String, trim: true },
     ifscCode: { type: String, trim: true },
     pfUan: { type: String, trim: true },
+    registeredDeviceId: { type: String, default: null, trim: true },
+    registeredDeviceLabel: { type: String, default: null, trim: true },
+    deviceBoundAt: { type: Date, default: null },
   },
   {
     timestamps: true,
@@ -51,6 +54,8 @@ const staffSchema = new mongoose.Schema(
 
 staffSchema.index({ school: 1, employeeCode: 1 }, { unique: true, sparse: true });
 staffSchema.index({ school: 1, status: 1 });
+staffSchema.index({ school: 1, email: 1 });
+staffSchema.index({ school: 1, registeredDeviceId: 1 });
 staffSchema.index({ school: 1, createdAt: -1 });
 
 const Staff = mongoose.model('Staff', staffSchema);

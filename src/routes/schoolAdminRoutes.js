@@ -80,6 +80,25 @@ import {
   updateSchoolPrincipal,
 } from '../controllers/schoolSettingsController.js';
 
+// Geo-Fenced Staff Attendance & Holiday Calendar
+import {
+  getAttendanceConfig,
+  updateAttendanceConfig,
+  markSelfAttendance,
+  getMonthlyAttendanceCalendar,
+  setCalendarDayOverride,
+  getDailyStaffAttendance,
+  adminMarkStaffAttendance,
+  resetStaffDevice,
+} from '../controllers/attendanceController.js';
+
+// Teacher / Staff Self-Service Portal
+import {
+  getTeacherPortalOverview,
+  getMyClassStudents,
+  updateMyClassStudent,
+} from '../controllers/teacherPortalController.js';
+
 const router = express.Router();
 
 // Apply School Admin / Principal / Teacher authentication
@@ -156,5 +175,20 @@ router.delete('/subjects/:id', deleteSubject);
 router.get('/assignments', getAssignments);
 router.post('/assignments', assignSubject);
 router.delete('/assignments/:id', removeAssignment);
+
+// Geo-Fenced Staff Attendance & Holiday Calendar
+router.get('/attendance/config', getAttendanceConfig);
+router.put('/attendance/config', updateAttendanceConfig);
+router.post('/attendance/mark-self', markSelfAttendance);
+router.get('/attendance/calendar', getMonthlyAttendanceCalendar);
+router.post('/attendance/calendar-override', setCalendarDayOverride);
+router.get('/attendance/daily', getDailyStaffAttendance);
+router.post('/attendance/admin-mark', adminMarkStaffAttendance);
+router.post('/attendance/reset-device/:staffId', resetStaffDevice);
+
+// Teacher / Staff Self-Service Portal
+router.get('/teacher-portal/overview', getTeacherPortalOverview);
+router.get('/teacher-portal/my-class-students', getMyClassStudents);
+router.put('/teacher-portal/my-class-students/:studentId', updateMyClassStudent);
 
 export default router;
