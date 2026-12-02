@@ -7,6 +7,16 @@ import {
 } from '../models/index.js';
 import { getSchoolId } from '../utils/schoolHelper.js';
 
+export const formatDateIST = (dateInput) => {
+  if (!dateInput) return getTodayIST();
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date(dateInput));
+};
+
 export const getTodayIST = () => {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Kolkata',
@@ -540,52 +550,63 @@ export const getMonthlyAttendanceCalendar = async (req, res, next) => {
     const canManage = canManageAttendance(req.user);
     let targetQuery = null;
     let targetInfo = null;
+    let startDateStr = today;
 
     if (req.query.personKey && canManage) {
       const [kind, id] = req.query.personKey.split(':');
       if (kind === 'user') {
         const u = await User.findOne({ _id: id, school: schoolId }).lean();
         if (u) {
+          startDateStr = formatDateIST(u.createdAt);
           targetQuery = { school: schoolId, user: u._id };
           targetInfo = {
             id: `user:${u._id}`,
             name: u.name,
             designation: u.role === 'PRINCIPAL' ? 'Principal' : u.role,
             employeeCode: 'PRINCIPAL',
+            joinedDate: startDateStr,
           };
         }
       } else {
         const s = await Staff.findOne({ _id: id, school: schoolId }).lean();
         if (s) {
+          startDateStr = formatDateIST(s.joiningDate || s.createdAt);
           targetQuery = { school: schoolId, staff: s._id };
           targetInfo = {
             id: `staff:${s._id}`,
             name: s.name,
             designation: s.designation,
             employeeCode: s.employeeCode,
+            joinedDate: startDateStr,
           };
         }
       }
     } else if (req.query.staffId && canManage) {
       const s = await Staff.findOne({ _id: req.query.staffId, school: schoolId }).lean();
       if (s) {
+        startDateStr = formatDateIST(s.joiningDate || s.createdAt);
         targetQuery = { school: schoolId, staff: s._id };
         targetInfo = {
           id: `staff:${s._id}`,
           name: s.name,
           designation: s.designation,
           employeeCode: s.employeeCode,
+          joinedDate: startDateStr,
         };
       }
     } else {
       const person = await resolvePersonForAttendance(schoolId, req.user);
       if (person) {
+        startDateStr = formatDateIST(
+          person.staff ? (person.staff.joiningDate || person.staff.createdAt) : person.userDoc.createdAt
+        );
         targetQuery = person.filterQuery;
         targetInfo = {
           id: person.staff ? `staff:${person.staff._id}` : `user:${person.userDoc._id}`,
           name: person.name,
           designation: person.roleLabel,
           employeeCode: person.employeeCode,
+          joinedDate: startDateStr,
         };
       }
     }
@@ -623,9 +644,12 @@ export const getMonthlyAttendanceCalendar = async (req, res, next) => {
       const override = overrideMap.get(dateStr) || null;
       const record = attMap.get(dateStr) || null;
       const isFuture = dateStr > today;
+      const isBeforeJoining = dateStr < startDateStr;
 
       let effectiveStatus = 'ABSENT';
-      if (override?.dayType === 'HOLIDAY') {
+      if (isBeforeJoining && !record) {
+        effectiveStatus = 'NOT_JOINED';
+      } else if (override?.dayType === 'HOLIDAY') {
         effectiveStatus = 'HOLIDAY';
         summary.holidays += 1;
       } else if (sunday && override?.dayType !== 'WORKING_SUNDAY') {
@@ -779,10 +803,10 @@ export const getDailyStaffAttendance = async (req, res, next) => {
     const [staffList, principalUsers, records, override] = await Promise.all([
       Staff.find({ school: schoolId, status: 'ACTIVE' })
         .sort({ name: 1 })
-        .select('name employeeCode designation department phone email registeredDeviceId registeredDeviceLabel')
+        .select('name employeeCode designation department phone email joiningDate createdAt registeredDeviceId registeredDeviceLabel')
         .lean(),
       User.find({ school: schoolId, role: 'PRINCIPAL', status: 'ACTIVE' })
-        .select('name email phone role registeredDeviceId registeredDeviceLabel')
+        .select('name email phone role createdAt registeredDeviceId registeredDeviceLabel')
         .lean(),
       StaffAttendance.find({ school: schoolId, date }).lean(),
       AttendanceCalendarDay.findOne({ school: schoolId, date }).lean(),
@@ -812,6 +836,7 @@ export const getDailyStaffAttendance = async (req, res, next) => {
           employeeCode: 'PRINCIPAL',
           designation: 'Principal',
           phone: p.phone || '',
+          joinedDate: formatDateIST(p.createdAt),
           hasRegisteredDevice: Boolean(p.registeredDeviceId),
           registeredDeviceLabel: p.registeredDeviceLabel || null,
           rec: recordByUser.get(p._id.toString()) || null,
@@ -824,6 +849,7 @@ export const getDailyStaffAttendance = async (req, res, next) => {
         employeeCode: s.employeeCode || '',
         designation: s.designation,
         phone: s.phone,
+        joinedDate: formatDateIST(s.joiningDate || s.createdAt),
         hasRegisteredDevice: Boolean(s.registeredDeviceId),
         registeredDeviceLabel: s.registeredDeviceLabel || null,
         rec: recordByStaff.get(s._id.toString()) || null,
@@ -837,8 +863,9 @@ export const getDailyStaffAttendance = async (req, res, next) => {
 
     const rows = combinedPeople.map((p) => {
       const rec = p.rec;
-      const status = rec ? rec.status : 'NOT_MARKED';
-      if (dayStatus === 'WORKING_DAY' || dayStatus === 'WORKING_SUNDAY') {
+      const isBeforeJoining = date < p.joinedDate;
+      const status = rec ? rec.status : isBeforeJoining ? 'NOT_JOINED' : 'NOT_MARKED';
+      if ((dayStatus === 'WORKING_DAY' || dayStatus === 'WORKING_SUNDAY') && !isBeforeJoining) {
         if (status === 'PRESENT') presentCount += 1;
         else if (status === 'HALF_DAY') halfDayCount += 1;
         else if (status === 'LEAVE') leaveCount += 1;
@@ -852,6 +879,7 @@ export const getDailyStaffAttendance = async (req, res, next) => {
         employeeCode: p.employeeCode,
         designation: p.designation,
         phone: p.phone,
+        joinedDate: p.joinedDate,
         hasRegisteredDevice: p.hasRegisteredDevice,
         registeredDeviceLabel: p.registeredDeviceLabel,
         status,
