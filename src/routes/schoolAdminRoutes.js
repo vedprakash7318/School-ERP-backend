@@ -91,6 +91,7 @@ import {
   getDailyStaffAttendance,
   adminMarkStaffAttendance,
   resetStaffDevice,
+  checkOutAllStaff,
 } from '../controllers/attendanceController.js';
 
 // Teacher / Staff Self-Service Portal
@@ -186,6 +187,7 @@ router.get('/attendance/calendar', getMonthlyAttendanceCalendar);
 router.post('/attendance/calendar-override', setCalendarDayOverride);
 router.get('/attendance/daily', getDailyStaffAttendance);
 router.post('/attendance/admin-mark', adminMarkStaffAttendance);
+router.post('/attendance/checkout-all', checkOutAllStaff);
 router.post('/attendance/reset-device/:staffId', resetStaffDevice);
 
 // Teacher / Staff Self-Service Portal

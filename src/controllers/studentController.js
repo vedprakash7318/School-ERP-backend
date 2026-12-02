@@ -597,12 +597,66 @@ export const getStudentProfile = async (req, res, next) => {
       return obj;
     });
 
+    // Compute Month-by-Month Fee Schedule (Apr - Mar)
+    const monthlyHeads = (feeStructure?.heads || []).filter((h) => Number(h.frequency) === 12);
+    const monthlyFeeAmount = monthlyHeads.reduce((sum, h) => sum + (Number(h.amount) || 0), 0);
+    const oneTimeFeeAmount = Math.max(0, totalAnnualFee - monthlyFeeAmount * 12);
+
+    let remainingPaid = totalPaid;
+    const oneTimePaid = Math.min(remainingPaid, oneTimeFeeAmount);
+    remainingPaid -= oneTimePaid;
+    const oneTimeDue = Math.max(0, oneTimeFeeAmount - oneTimePaid);
+
+    const sessionStart = student.academicSession?.startDate
+      ? new Date(student.academicSession.startDate)
+      : new Date(new Date().getFullYear(), 3, 1); // April default
+    const startYear = sessionStart.getFullYear();
+    const startMonthIdx = sessionStart.getMonth(); // 0-indexed (3 = Apr)
+
+    const monthlySchedule = [];
+    for (let i = 0; i < 12; i++) {
+      const d = new Date(startYear, startMonthIdx + i, 1);
+      const label = d.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
+      const feeAmt = monthlyFeeAmount;
+      const paidAmt = Math.min(remainingPaid, feeAmt);
+      remainingPaid -= paidAmt;
+      const dueAmt = Math.max(0, feeAmt - paidAmt);
+      const status =
+        feeAmt === 0 ? 'NO_FEE' : dueAmt === 0 ? 'PAID' : paidAmt > 0 ? 'PARTIAL' : 'DUE';
+      monthlySchedule.push({
+        month: label,
+        feeAmount: feeAmt,
+        paidAmount: paidAmt,
+        dueAmount: dueAmt,
+        status,
+      });
+    }
+
+    // Check if logged-in user is Class Teacher of this student
+    let isClassTeacher = false;
+    if (student.classRoom?.classTeacher) {
+      const ctEmail = (student.classRoom.classTeacher.email || '').toLowerCase().trim();
+      const ctPhone = (student.classRoom.classTeacher.phone || '').trim();
+      const uEmail = (req.user?.email || '').toLowerCase().trim();
+      const uPhone = (req.user?.phone || '').trim();
+      if ((ctEmail && uEmail && ctEmail === uEmail) || (ctPhone && uPhone && ctPhone === uPhone)) {
+        isClassTeacher = true;
+      }
+    }
+
     const fees = {
       totalAnnualFee,
       totalPaid,
       pendingDue: balanceDue,
       balanceDue,
       isFullyPaid: balanceDue === 0,
+      oneTimeFee: {
+        feeAmount: oneTimeFeeAmount,
+        paidAmount: oneTimePaid,
+        dueAmount: oneTimeDue,
+        status: oneTimeFeeAmount === 0 ? 'NO_FEE' : oneTimeDue === 0 ? 'PAID' : oneTimePaid > 0 ? 'PARTIAL' : 'DUE',
+      },
+      monthlySchedule,
       payments: formattedPayments,
       feeStructure,
     };
@@ -640,6 +694,7 @@ export const getStudentProfile = async (req, res, next) => {
       success: true,
       data: {
         student,
+        isClassTeacher,
         school,
         feeStructure,
         payments: formattedPayments,

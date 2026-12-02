@@ -907,6 +907,9 @@ export const getDailyStaffAttendance = async (req, res, next) => {
         dayStatus,
         overrideTitle: override?.title || '',
         canUpdateAttendance: canUpdateMarkedAttendance(req.user),
+        canCheckOutAll:
+          ['SUPER_ADMIN', 'SCHOOL_ADMIN'].includes(req.user?.role) ||
+          (req.user?.role === 'PRINCIPAL' && req.user?.permissions?.attendance === 'WRITE'),
         summary: {
           totalStaff: rows.length,
           present: presentCount,
@@ -1063,6 +1066,69 @@ export const resetStaffDevice = async (req, res, next) => {
     res.status(200).json({
       success: true,
       message: `Phone binding cleared for ${updated.name}.`,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// 9. Admin / Permitted Principal (attendance === 'WRITE'): One-Click Check-Out All Present Staff
+export const checkOutAllStaff = async (req, res, next) => {
+  try {
+    const allowed =
+      ['SUPER_ADMIN', 'SCHOOL_ADMIN'].includes(req.user?.role) ||
+      (req.user?.role === 'PRINCIPAL' && req.user?.permissions?.attendance === 'WRITE');
+
+    if (!allowed) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: Only School Admin or authorized Principal can perform Check-Out All.',
+      });
+    }
+
+    const schoolId = getSchoolId(req);
+    const today = getTodayIST();
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(req.body?.date || '') ? req.body.date : today;
+
+    const pendingRecords = await StaffAttendance.find({
+      school: schoolId,
+      date,
+      status: { $in: ['PRESENT', 'HALF_DAY'] },
+      checkOutTime: null,
+    });
+
+    if (pendingRecords.length === 0) {
+      return res.status(200).json({
+        success: true,
+        count: 0,
+        message: 'All checked-in staff have already checked out.',
+      });
+    }
+
+    const now = new Date();
+    await Promise.all(
+      pendingRecords.map((rec) => {
+        rec.checkOutTime = now;
+        rec.workingMinutes = rec.checkInTime
+          ? Math.max(0, Math.round((now.getTime() - new Date(rec.checkInTime).getTime()) / 60000))
+          : 0;
+        rec.editHistory.unshift({
+          previousStatus: rec.status,
+          newStatus: rec.status,
+          updatedBy: req.user._id,
+          updatedByName: req.user.name,
+          updatedByRole: req.user.role,
+          reason: 'One-click Check-Out All',
+          updatedAt: now,
+        });
+        return rec.save();
+      })
+    );
+
+    res.status(200).json({
+      success: true,
+      count: pendingRecords.length,
+      message: `Checked out ${pendingRecords.length} staff member(s) for ${date}.`,
     });
   } catch (error) {
     next(error);
