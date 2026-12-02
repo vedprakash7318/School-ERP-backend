@@ -12,30 +12,30 @@ export const getSchoolSettings = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'School not found' });
     }
 
-    const subscription = await SchoolSubscription.findOne({
+    const allSubs = await SchoolSubscription.find({
       school: schoolId,
     })
       .sort({ createdAt: -1 })
       .populate('plan');
 
-    let subData = null;
-    if (subscription) {
-      const isExpired =
-        subscription.status === 'EXPIRED' || new Date(subscription.endDate) < new Date();
-      subData = {
-        ...subscription.toObject(),
-        isExpired,
-        status: isExpired ? 'EXPIRED' : subscription.status,
-      };
-      if (isExpired && subscription.status !== 'EXPIRED') {
-        SchoolSubscription.updateOne({ _id: subscription._id }, { status: 'EXPIRED' }).exec();
+    const now = new Date();
+    const subsData = allSubs.map((sub) => {
+      const isExpired = sub.status === 'EXPIRED' || new Date(sub.endDate) < now;
+      if (isExpired && sub.status !== 'EXPIRED') {
+        SchoolSubscription.updateOne({ _id: sub._id }, { status: 'EXPIRED' }).exec();
       }
-    }
+      return {
+        ...sub.toObject(),
+        isExpired,
+        status: isExpired ? 'EXPIRED' : sub.status,
+      };
+    });
 
+    const latestSub = subsData[0] || null;
     const schoolData = school.toObject();
-    schoolData.subscriptions = subData ? [subData] : [];
-    schoolData.isSubscriptionActive = subData ? !subData.isExpired : false;
-    schoolData.subscriptionStatus = subData ? subData.status : 'NO_PLAN';
+    schoolData.subscriptions = subsData;
+    schoolData.isSubscriptionActive = latestSub ? !latestSub.isExpired : false;
+    schoolData.subscriptionStatus = latestSub ? latestSub.status : 'NO_PLAN';
 
     res.status(200).json({ success: true, data: schoolData });
   } catch (error) {
