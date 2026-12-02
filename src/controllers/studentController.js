@@ -38,14 +38,26 @@ export const getStudents = async (req, res, next) => {
     }
 
     if (search) {
-      const regex = new RegExp(search, 'i');
+      const escapedSearch = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const regex = new RegExp(escapedSearch, 'i');
       query.$or = [
         { firstName: regex },
         { lastName: regex },
         { admissionNo: regex },
         { rollNo: regex },
         { parentName: regex },
+        { motherName: regex },
         { parentPhone: regex },
+        { secondaryPhone: regex },
+        {
+          $expr: {
+            $regexMatch: {
+              input: { $concat: [{ $ifNull: ['$firstName', ''] }, ' ', { $ifNull: ['$lastName', ''] }] },
+              regex: escapedSearch,
+              options: 'i',
+            },
+          },
+        },
       ];
     }
 
