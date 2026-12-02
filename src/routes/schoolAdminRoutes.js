@@ -28,6 +28,7 @@ import {
   getStaffById,
   createStaff,
   updateStaff,
+  updateStaffPassword,
   deleteStaff,
   getStaffApplications,
   approveStaffApplication,
@@ -149,6 +150,7 @@ router.get('/staff', getStaffList);
 router.get('/staff/:id', getStaffById);
 router.post('/staff', createStaff);
 router.put('/staff/:id', updateStaff);
+router.put('/staff/:id/password', updateStaffPassword);
 router.delete('/staff/:id', deleteStaff);
 router.get('/staff/applications', getStaffApplications);
 router.post('/staff/applications/:id/approve', approveStaffApplication);

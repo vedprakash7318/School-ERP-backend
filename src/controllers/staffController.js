@@ -486,23 +486,135 @@ export const createDepartment = async (req, res, next) => {
   }
 };
 
-// 11. Get single Staff member by ID
+// 11. Get single Staff member by ID (includes Class Teacher, Subject Assignments & Login Info)
 export const getStaffById = async (req, res, next) => {
   try {
     const schoolId = getSchoolId(req);
     const { id } = req.params;
 
-    const staff = await Staff.findOne({ _id: id, school: schoolId })
-      .populate('department')
-      .populate('designation');
+    const staff = await Staff.findOne({ _id: id, school: schoolId }).lean();
 
     if (!staff) {
       return res.status(404).json({ success: false, message: 'Staff member not found' });
     }
 
+    const [classTeacherOf, subjectAssignments, userAccount] = await Promise.all([
+      ClassRoom.find({ school: schoolId, classTeacher: staff._id })
+        .select('name section roomNo')
+        .lean(),
+      SubjectAssignment.find({ school: schoolId, staff: staff._id })
+        .populate('classRoom', 'name section')
+        .populate('subject', 'name code type')
+        .lean(),
+      staff.email
+        ? User.findOne({ school: schoolId, email: staff.email.toLowerCase().trim() })
+            .select('name email role status phone')
+            .lean()
+        : Promise.resolve(null),
+    ]);
+
     res.status(200).json({
       success: true,
-      data: staff,
+      data: {
+        ...staff,
+        id: staff._id.toString(),
+        classTeacherOf: classTeacherOf.map((c) => ({
+          id: c._id.toString(),
+          name: c.name,
+          section: c.section,
+          roomNo: c.roomNo || '',
+        })),
+        assignedSubjects: subjectAssignments.map((a) => ({
+          id: a._id.toString(),
+          classRoom: a.classRoom
+            ? { id: a.classRoom._id.toString(), name: a.classRoom.name, section: a.classRoom.section }
+            : null,
+          subject: a.subject
+            ? { id: a.subject._id.toString(), name: a.subject.name, code: a.subject.code || '', type: a.subject.type || 'CORE' }
+            : null,
+        })),
+        loginAccount: userAccount
+          ? {
+              id: userAccount._id.toString(),
+              email: userAccount.email,
+              role: userAccount.role,
+              status: userAccount.status,
+            }
+          : null,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// 12. Admin / Allowed Person: Update Teacher / Staff Login Password
+export const updateStaffPassword = async (req, res, next) => {
+  try {
+    const canManageStaff =
+      ['SUPER_ADMIN', 'SCHOOL_ADMIN'].includes(req.user?.role) ||
+      (req.user?.role === 'PRINCIPAL' && req.user?.permissions?.staff !== 'NONE') ||
+      req.user?.permissions?.staff === 'WRITE';
+
+    if (!canManageStaff) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: Only School Admin or authorized person can update staff passwords.',
+      });
+    }
+
+    const schoolId = getSchoolId(req);
+    const { id } = req.params;
+    const { newPassword } = req.body;
+
+    if (!newPassword || String(newPassword).length < 6) {
+      return res.status(400).json({
+        success: false,
+        message: 'New password must be at least 6 characters long.',
+      });
+    }
+
+    const staff = await Staff.findOne({ _id: id, school: schoolId });
+    if (!staff) {
+      return res.status(404).json({ success: false, message: 'Staff member not found' });
+    }
+
+    if (!staff.email) {
+      return res.status(400).json({
+        success: false,
+        message: 'This staff member does not have an email address configured for login.',
+      });
+    }
+
+    const cleanEmail = staff.email.toLowerCase().trim();
+    const hashedPassword = await bcrypt.hash(String(newPassword), 10);
+
+    let userAccount = await User.findOne({ email: cleanEmail });
+    if (userAccount) {
+      if (userAccount.school && userAccount.school.toString() !== schoolId.toString()) {
+        return res.status(403).json({
+          success: false,
+          message: 'This email belongs to another school account.',
+        });
+      }
+      userAccount.password = hashedPassword;
+      userAccount.status = staff.status === 'ACTIVE' ? 'ACTIVE' : 'INACTIVE';
+      await userAccount.save();
+    } else {
+      userAccount = await User.create({
+        name: staff.name,
+        email: cleanEmail,
+        password: hashedPassword,
+        phone: staff.phone || '',
+        role: 'STAFF',
+        status: staff.status === 'ACTIVE' ? 'ACTIVE' : 'INACTIVE',
+        school: schoolId,
+      });
+    }
+
+    res.status(200).json({
+      success: true,
+      message: `Login password updated successfully for ${staff.name} (${cleanEmail}).`,
     });
   } catch (error) {
     next(error);
