@@ -31,6 +31,9 @@ const userSchema = new mongoose.Schema(
       sessions: { type: String, enum: ['NONE', 'READ', 'WRITE'], default: 'READ' },
       settings: { type: String, enum: ['NONE', 'READ', 'WRITE'], default: 'READ' },
     },
+    registeredDeviceId: { type: String, default: null, trim: true },
+    registeredDeviceLabel: { type: String, default: null, trim: true },
+    deviceBoundAt: { type: Date, default: null },
   },
   {
     timestamps: true,

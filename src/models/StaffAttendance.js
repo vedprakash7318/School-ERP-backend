@@ -1,5 +1,18 @@
 import mongoose from 'mongoose';
 
+const editHistorySchema = new mongoose.Schema(
+  {
+    previousStatus: { type: String, default: null },
+    newStatus: { type: String, required: true },
+    updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    updatedByName: { type: String, trim: true, default: '' },
+    updatedByRole: { type: String, trim: true, default: '' },
+    reason: { type: String, trim: true, default: '' },
+    updatedAt: { type: Date, default: Date.now },
+  },
+  { _id: false }
+);
+
 const staffAttendanceSchema = new mongoose.Schema(
   {
     school: {
@@ -10,13 +23,15 @@ const staffAttendanceSchema = new mongoose.Schema(
     staff: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Staff',
-      required: true,
+      default: null,
     },
     user: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       default: null,
     },
+    personName: { type: String, trim: true, default: '' },
+    personRole: { type: String, trim: true, default: 'STAFF' },
     date: {
       type: String, // YYYY-MM-DD (IST)
       required: true,
@@ -34,7 +49,23 @@ const staffAttendanceSchema = new mongoose.Schema(
     },
     checkInTime: {
       type: Date,
-      default: Date.now,
+      default: null,
+    },
+    checkOutTime: {
+      type: Date,
+      default: null,
+    },
+    workingMinutes: {
+      type: Number,
+      default: 0,
+    },
+    isLate: {
+      type: Boolean,
+      default: false,
+    },
+    lateMinutes: {
+      type: Number,
+      default: 0,
     },
     latitude: {
       type: Number,
@@ -45,6 +76,18 @@ const staffAttendanceSchema = new mongoose.Schema(
       default: null,
     },
     distanceMeters: {
+      type: Number,
+      default: null,
+    },
+    checkOutLatitude: {
+      type: Number,
+      default: null,
+    },
+    checkOutLongitude: {
+      type: Number,
+      default: null,
+    },
+    checkOutDistanceMeters: {
       type: Number,
       default: null,
     },
@@ -60,13 +103,17 @@ const staffAttendanceSchema = new mongoose.Schema(
     },
     markType: {
       type: String,
-      enum: ['SELF_GEO', 'ADMIN_OVERRIDE'],
+      enum: ['SELF_GEO', 'SELF_LEAVE', 'ADMIN_OVERRIDE'],
       default: 'SELF_GEO',
     },
     remarks: {
       type: String,
       trim: true,
       default: '',
+    },
+    editHistory: {
+      type: [editHistorySchema],
+      default: [],
     },
   },
   {
@@ -81,9 +128,17 @@ const staffAttendanceSchema = new mongoose.Schema(
   }
 );
 
-staffAttendanceSchema.index({ school: 1, staff: 1, date: 1 }, { unique: true });
+staffAttendanceSchema.index(
+  { school: 1, staff: 1, date: 1 },
+  { unique: true, partialFilterExpression: { staff: { $type: 'objectId' } } }
+);
+staffAttendanceSchema.index(
+  { school: 1, user: 1, date: 1 },
+  { unique: true, partialFilterExpression: { user: { $type: 'objectId' } } }
+);
 staffAttendanceSchema.index({ school: 1, date: 1 });
 staffAttendanceSchema.index({ school: 1, staff: 1, month: 1 });
+staffAttendanceSchema.index({ school: 1, user: 1, month: 1 });
 staffAttendanceSchema.index({ school: 1, date: 1, deviceId: 1 });
 
 const StaffAttendance = mongoose.model('StaffAttendance', staffAttendanceSchema);

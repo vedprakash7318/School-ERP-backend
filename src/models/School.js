@@ -23,6 +23,10 @@ const schoolSchema = new mongoose.Schema(
       radiusMeters: { type: Number, default: 50 },
       locationName: { type: String, trim: true, default: '' },
       enforceSingleDevice: { type: Boolean, default: true },
+      schoolStartTime: { type: String, trim: true, default: '09:00' },
+      lateAfterTime: { type: String, trim: true, default: '09:15' },
+      halfDayAfterTime: { type: String, trim: true, default: '11:30' },
+      schoolEndTime: { type: String, trim: true, default: '15:00' },
     },
   },
   {

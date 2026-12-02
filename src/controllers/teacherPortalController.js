@@ -9,33 +9,37 @@ import {
 import { getSchoolId } from '../utils/schoolHelper.js';
 import {
   resolveStaffForUser,
+  resolvePersonForAttendance,
   getTodayIST,
   isSundayDate,
 } from './attendanceController.js';
 
-// 1. Teacher / Staff Portal Overview: Profile, Class Teacher Classes, Assigned Subjects, Today's Attendance
+// 1. Teacher / Staff / Principal Portal Overview
 export const getTeacherPortalOverview = async (req, res, next) => {
   try {
     const schoolId = getSchoolId(req);
-    const staff = await resolveStaffForUser(schoolId, req.user);
+    const person = await resolvePersonForAttendance(schoolId, req.user);
 
-    if (!staff) {
+    if (!person) {
       return res.status(404).json({
         success: false,
-        message: 'No staff profile is linked to your account.',
+        message: 'No staff or principal profile is linked to your account.',
       });
     }
 
+    const staff = person.staff;
     const today = getTodayIST();
     const sunday = isSundayDate(today);
 
     const [classTeacherDocs, subjectAssignments, todayRecord, override, school] = await Promise.all([
-      ClassRoom.find({ school: schoolId, classTeacher: staff._id }).lean(),
-      SubjectAssignment.find({ school: schoolId, staff: staff._id })
-        .populate('classRoom', 'name section roomNo')
-        .populate('subject', 'name code type')
-        .lean(),
-      StaffAttendance.findOne({ school: schoolId, staff: staff._id, date: today }).lean(),
+      staff ? ClassRoom.find({ school: schoolId, classTeacher: staff._id }).lean() : Promise.resolve([]),
+      staff
+        ? SubjectAssignment.find({ school: schoolId, staff: staff._id })
+            .populate('classRoom', 'name section roomNo')
+            .populate('subject', 'name code type')
+            .lean()
+        : Promise.resolve([]),
+      StaffAttendance.findOne({ ...person.filterQuery, date: today }).lean(),
       AttendanceCalendarDay.findOne({ school: schoolId, date: today }).lean(),
       School.findById(schoolId).select('attendanceSettings').lean(),
     ]);
@@ -68,19 +72,19 @@ export const getTeacherPortalOverview = async (req, res, next) => {
       success: true,
       data: {
         staff: {
-          id: staff._id.toString(),
-          name: staff.name,
-          employeeCode: staff.employeeCode,
-          designation: staff.designation,
-          department: staff.department,
-          qualification: staff.qualification,
-          phone: staff.phone,
-          email: staff.email,
-          joiningDate: staff.joiningDate,
-          status: staff.status,
-          hasRegisteredDevice: Boolean(staff.registeredDeviceId),
-          registeredDeviceLabel: staff.registeredDeviceLabel || null,
-          deviceBoundAt: staff.deviceBoundAt || null,
+          id: staff ? staff._id.toString() : person.userDoc._id.toString(),
+          name: person.name,
+          employeeCode: person.employeeCode,
+          designation: person.roleLabel,
+          department: staff?.department || 'Administration',
+          qualification: staff?.qualification || '',
+          phone: staff?.phone || person.userDoc.phone || '',
+          email: staff?.email || person.userDoc.email || '',
+          joiningDate: staff?.joiningDate || person.userDoc.createdAt,
+          status: staff?.status || person.userDoc.status,
+          hasRegisteredDevice: Boolean(person.registeredDeviceId),
+          registeredDeviceLabel: person.registeredDeviceLabel || null,
+          deviceBoundAt: person.deviceBoundAt || null,
         },
         classTeacherOf,
         assignedSubjects: subjectAssignments.map((a) => ({
@@ -111,8 +115,13 @@ export const getTeacherPortalOverview = async (req, res, next) => {
             ? {
                 status: todayRecord.status,
                 checkInTime: todayRecord.checkInTime,
+                checkOutTime: todayRecord.checkOutTime,
+                workingMinutes: todayRecord.workingMinutes || 0,
+                isLate: todayRecord.isLate || false,
+                lateMinutes: todayRecord.lateMinutes || 0,
                 distanceMeters: todayRecord.distanceMeters,
                 markType: todayRecord.markType,
+                remarks: todayRecord.remarks || '',
               }
             : null,
         },
@@ -123,6 +132,10 @@ export const getTeacherPortalOverview = async (req, res, next) => {
           radiusMeters: attSettings.radiusMeters ?? 50,
           locationName: attSettings.locationName || '',
           enforceSingleDevice: attSettings.enforceSingleDevice !== false,
+          schoolStartTime: attSettings.schoolStartTime || '09:00',
+          lateAfterTime: attSettings.lateAfterTime || '09:15',
+          halfDayAfterTime: attSettings.halfDayAfterTime || '11:30',
+          schoolEndTime: attSettings.schoolEndTime || '15:00',
         },
       },
     });
