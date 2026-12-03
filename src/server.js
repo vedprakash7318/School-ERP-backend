@@ -33,7 +33,16 @@ app.use(morgan('dev'));
 // Static file serving for local image/file uploads
 app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 
-// Health check endpoint
+// Health check & root endpoints
+app.get('/', (req, res) => {
+  res.status(200).json({
+    status: 'healthy',
+    database: 'MongoDB',
+    message: 'EduCloud SaaS School ERP API server is running',
+    timestamp: new Date().toISOString(),
+  });
+});
+
 app.get('/api/health', (req, res) => {
   res.status(200).json({
     status: 'healthy',
