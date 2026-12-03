@@ -28,6 +28,24 @@ const schoolSchema = new mongoose.Schema(
       halfDayAfterTime: { type: String, trim: true, default: '11:30' },
       schoolEndTime: { type: String, trim: true, default: '15:00' },
     },
+    paymentMethods: [
+      {
+        type: {
+          type: String,
+          enum: ['UPI', 'BANK_TRANSFER', 'CHEQUE', 'OTHER'],
+          required: true,
+        },
+        label: { type: String, required: true, trim: true },
+        upiId: { type: String, trim: true, default: '' },
+        payeeName: { type: String, trim: true, default: '' },
+        bankName: { type: String, trim: true, default: '' },
+        accountHolder: { type: String, trim: true, default: '' },
+        accountNumber: { type: String, trim: true, default: '' },
+        ifscCode: { type: String, trim: true, default: '' },
+        instructions: { type: String, trim: true, default: '' },
+        isActive: { type: Boolean, default: true },
+      },
+    ],
   },
   {
     timestamps: true,

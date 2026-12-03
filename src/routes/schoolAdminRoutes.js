@@ -20,6 +20,10 @@ import {
   getFeeReceipts,
   getReceiptDetails,
   getStudentFeeLedger,
+  getPaymentMethods,
+  createPaymentMethod,
+  updatePaymentMethod,
+  deletePaymentMethod,
 } from '../controllers/feeController.js';
 
 // Staff & HR
@@ -146,6 +150,10 @@ router.post('/fees/collect', collectFee);
 router.get('/fees/receipts', getFeeReceipts);
 router.get('/fees/receipts/:id', getReceiptDetails);
 router.get('/fees/student-ledger/:studentId', getStudentFeeLedger);
+router.get('/payment-methods', getPaymentMethods);
+router.post('/payment-methods', createPaymentMethod);
+router.put('/payment-methods/:methodId', updatePaymentMethod);
+router.delete('/payment-methods/:methodId', deletePaymentMethod);
 
 // Staff & HR
 router.get('/staff', getStaffList);

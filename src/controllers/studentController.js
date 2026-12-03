@@ -10,6 +10,7 @@ import {
 } from '../models/index.js';
 import { numberToWords } from './feeController.js';
 import { getSchoolId } from '../utils/schoolHelper.js';
+import { computeStudentFeeLedger } from '../utils/feeLedger.js';
 
 // Get Students list with server-side pagination, search, class filter, session filter, and status filter
 export const getStudents = async (req, res, next) => {
@@ -573,12 +574,19 @@ export const getStudentProfile = async (req, res, next) => {
 
     // Determine applicable fee structure
     let feeStructure = null;
-    if (student.classRoom && student.academicSession) {
-      feeStructure = await FeeStructure.findOne({
-        school: schoolId,
-        academicSession: student.academicSession._id,
-        className: student.classRoom.name,
-      });
+    if (student.classRoom) {
+      let targetSessionId = student.academicSession?._id || student.academicSession;
+      if (!targetSessionId) {
+        const activeSess = await AcademicSession.findOne({ school: schoolId, isActive: true });
+        if (activeSess) targetSessionId = activeSess._id;
+      }
+      if (targetSessionId) {
+        feeStructure = await FeeStructure.findOne({
+          school: schoolId,
+          academicSession: targetSessionId,
+          className: student.classRoom.name,
+        });
+      }
     }
 
     // Fetch subjects assigned to this classroom
@@ -592,50 +600,13 @@ export const getStudentProfile = async (req, res, next) => {
         .populate('staff', 'name designation phone');
     }
 
-    const totalPaid = payments.reduce((sum, p) => sum + (p.amountPaid || 0), 0);
-    const totalAnnualFee = feeStructure ? feeStructure.totalAnnualFee : 0;
-    const balanceDue = Math.max(0, totalAnnualFee - totalPaid);
-
     const formattedPayments = payments.map((p) => {
       const obj = p.toObject();
       obj.amountInWords = numberToWords(obj.amountPaid);
       return obj;
     });
 
-    // Compute Month-by-Month Fee Schedule (Apr - Mar)
-    const monthlyHeads = (feeStructure?.heads || []).filter((h) => Number(h.frequency) === 12);
-    const monthlyFeeAmount = monthlyHeads.reduce((sum, h) => sum + (Number(h.amount) || 0), 0);
-    const oneTimeFeeAmount = Math.max(0, totalAnnualFee - monthlyFeeAmount * 12);
-
-    let remainingPaid = totalPaid;
-    const oneTimePaid = Math.min(remainingPaid, oneTimeFeeAmount);
-    remainingPaid -= oneTimePaid;
-    const oneTimeDue = Math.max(0, oneTimeFeeAmount - oneTimePaid);
-
-    const sessionStart = student.academicSession?.startDate
-      ? new Date(student.academicSession.startDate)
-      : new Date(new Date().getFullYear(), 3, 1); // April default
-    const startYear = sessionStart.getFullYear();
-    const startMonthIdx = sessionStart.getMonth(); // 0-indexed (3 = Apr)
-
-    const monthlySchedule = [];
-    for (let i = 0; i < 12; i++) {
-      const d = new Date(startYear, startMonthIdx + i, 1);
-      const label = d.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
-      const feeAmt = monthlyFeeAmount;
-      const paidAmt = Math.min(remainingPaid, feeAmt);
-      remainingPaid -= paidAmt;
-      const dueAmt = Math.max(0, feeAmt - paidAmt);
-      const status =
-        feeAmt === 0 ? 'NO_FEE' : dueAmt === 0 ? 'PAID' : paidAmt > 0 ? 'PARTIAL' : 'DUE';
-      monthlySchedule.push({
-        month: label,
-        feeAmount: feeAmt,
-        paidAmount: paidAmt,
-        dueAmount: dueAmt,
-        status,
-      });
-    }
+    const ledger = computeStudentFeeLedger({ student, feeStructure, payments });
 
     // Check if logged-in user is Class Teacher of this student
     let isClassTeacher = false;
@@ -650,18 +621,7 @@ export const getStudentProfile = async (req, res, next) => {
     }
 
     const fees = {
-      totalAnnualFee,
-      totalPaid,
-      pendingDue: balanceDue,
-      balanceDue,
-      isFullyPaid: balanceDue === 0,
-      oneTimeFee: {
-        feeAmount: oneTimeFeeAmount,
-        paidAmount: oneTimePaid,
-        dueAmount: oneTimeDue,
-        status: oneTimeFeeAmount === 0 ? 'NO_FEE' : oneTimeDue === 0 ? 'PAID' : oneTimePaid > 0 ? 'PARTIAL' : 'DUE',
-      },
-      monthlySchedule,
+      ...ledger,
       payments: formattedPayments,
       feeStructure,
     };

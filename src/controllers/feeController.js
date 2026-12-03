@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import {
   FeeStructure,
   FeePayment,
@@ -6,6 +7,7 @@ import {
   AcademicSession,
 } from '../models/index.js';
 import { getSchoolId } from '../utils/schoolHelper.js';
+import { computeStudentFeeLedger } from '../utils/feeLedger.js';
 
 // Helper to convert number to words for printable fee receipts
 export function numberToWords(num) {
@@ -123,7 +125,17 @@ export const deleteFeeStructure = async (req, res, next) => {
 export const collectFee = async (req, res, next) => {
   try {
     const schoolId = getSchoolId(req);
-    const { studentId, amountPaid, paymentMode, transactionRef, remarks, academicSessionId } = req.body;
+    const {
+      studentId,
+      amountPaid,
+      paymentMode,
+      paymentMethodId,
+      paymentMethodLabel,
+      collectedByName,
+      transactionRef,
+      remarks,
+      academicSessionId,
+    } = req.body;
 
     if (!studentId || !amountPaid || parseFloat(amountPaid) <= 0) {
       return res.status(400).json({
@@ -141,6 +153,21 @@ export const collectFee = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Student record not found.' });
     }
 
+    let resolvedMethodLabel = paymentMethodLabel ? String(paymentMethodLabel).trim() : '';
+    if (paymentMethodId && mongoose.Types.ObjectId.isValid(paymentMethodId)) {
+      const matchedMethod = (school.paymentMethods || []).find(
+        (m) => m._id.toString() === String(paymentMethodId)
+      );
+      if (matchedMethod && !resolvedMethodLabel) {
+        resolvedMethodLabel = matchedMethod.label;
+      }
+    }
+
+    const resolvedCollectorName =
+      (collectedByName && String(collectedByName).trim()) ||
+      req.user?.name ||
+      'Admin';
+
     // Generate unique Receipt No: [PREFIX]-REC-[YEAR]-[0001]
     const year = new Date().getFullYear();
     const count = await FeePayment.countDocuments({ school: schoolId });
@@ -153,6 +180,14 @@ export const collectFee = async (req, res, next) => {
       receiptNo,
       amountPaid: parseFloat(amountPaid),
       paymentMode: paymentMode || 'CASH',
+      paymentMethodId:
+        paymentMethodId && mongoose.Types.ObjectId.isValid(paymentMethodId)
+          ? paymentMethodId
+          : null,
+      paymentMethodLabel: resolvedMethodLabel,
+      collectedBy: req.user?._id || null,
+      collectedByName: resolvedCollectorName,
+      collectedByRole: req.user?.role || '',
       paymentDate: new Date(),
       transactionRef: transactionRef || '',
       remarks: remarks || '',
@@ -261,16 +296,21 @@ export const getFeeReceipts = async (req, res, next) => {
 export const getReceiptDetails = async (req, res, next) => {
   try {
     const schoolId = getSchoolId(req);
-    const { receiptNo } = req.params;
+    const { id, receiptNo } = req.params;
+    const lookup = id || receiptNo;
+
+    const query = mongoose.Types.ObjectId.isValid(lookup)
+      ? { school: schoolId, _id: lookup }
+      : { school: schoolId, receiptNo: lookup };
 
     const [payment, school] = await Promise.all([
-      FeePayment.findOne({ school: schoolId, receiptNo })
+      FeePayment.findOne(query)
         .populate({
           path: 'student',
           populate: { path: 'classRoom', select: 'name section' },
         })
         .populate('academicSession', 'name'),
-      School.findById(schoolId).select('name logo address phone email code'),
+      School.findById(schoolId).select('name logo address phone email code city'),
     ]);
 
     if (!payment) {
@@ -307,17 +347,22 @@ export const getStudentFeeLedger = async (req, res, next) => {
 
     // Determine applicable fee structure
     let feeStructure = null;
-    if (student.classRoom && student.academicSession) {
-      feeStructure = await FeeStructure.findOne({
-        school: schoolId,
-        academicSession: student.academicSession._id,
-        className: student.classRoom.name,
-      });
+    if (student.classRoom) {
+      let targetSessionId = student.academicSession?._id || student.academicSession;
+      if (!targetSessionId) {
+        const activeSess = await AcademicSession.findOne({ school: schoolId, isActive: true });
+        if (activeSess) targetSessionId = activeSess._id;
+      }
+      if (targetSessionId) {
+        feeStructure = await FeeStructure.findOne({
+          school: schoolId,
+          academicSession: targetSessionId,
+          className: student.classRoom.name,
+        });
+      }
     }
 
-    const totalPaid = payments.reduce((sum, p) => sum + (p.amountPaid || 0), 0);
-    const totalAnnualFee = feeStructure ? feeStructure.totalAnnualFee : 0;
-    const balanceDue = Math.max(0, totalAnnualFee - totalPaid);
+    const ledger = computeStudentFeeLedger({ student, feeStructure, payments });
 
     res.status(200).json({
       success: true,
@@ -325,16 +370,20 @@ export const getStudentFeeLedger = async (req, res, next) => {
         student,
         school,
         feeStructure,
+        ...ledger,
         payments: payments.map((p) => {
           const obj = p.toObject();
           obj.amountInWords = numberToWords(obj.amountPaid);
           return obj;
         }),
         summary: {
-          totalAnnualFee,
-          totalPaid,
-          balanceDue,
-          isFullyPaid: balanceDue === 0,
+          totalAnnualFee: ledger.totalAnnualFee,
+          dueTillDate: ledger.dueTillDate,
+          totalPaid: ledger.totalPaid,
+          pendingDue: ledger.pendingDue,
+          balanceDue: ledger.balanceDue,
+          sessionBalanceDue: ledger.sessionBalanceDue,
+          isFullyPaid: ledger.isFullyPaid,
         },
       },
     });
@@ -359,6 +408,155 @@ export const getFeeStructureById = async (req, res, next) => {
     res.status(200).json({
       success: true,
       data: structure,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// 8. Payment Methods Management (UPI, Bank Transfer, Cheque, Other)
+export const getPaymentMethods = async (req, res, next) => {
+  try {
+    const schoolId = getSchoolId(req);
+    const school = await School.findById(schoolId).select('name paymentMethods');
+    if (!school) {
+      return res.status(404).json({ success: false, message: 'School not found' });
+    }
+    res.status(200).json({
+      success: true,
+      data: school.paymentMethods || [],
+      schoolName: school.name,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const createPaymentMethod = async (req, res, next) => {
+  try {
+    const schoolId = getSchoolId(req);
+    const {
+      type,
+      label,
+      upiId,
+      payeeName,
+      bankName,
+      accountHolder,
+      accountNumber,
+      ifscCode,
+      instructions,
+    } = req.body;
+
+    if (!type || !label?.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: 'Payment method type and label are required.',
+      });
+    }
+
+    if (type === 'UPI' && !upiId?.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: 'UPI ID is required for UPI payment method.',
+      });
+    }
+
+    if (type === 'BANK_TRANSFER' && (!bankName?.trim() || !accountNumber?.trim() || !ifscCode?.trim())) {
+      return res.status(400).json({
+        success: false,
+        message: 'Bank Name, Account Number, and IFSC Code are required.',
+      });
+    }
+
+    const school = await School.findById(schoolId);
+    if (!school) {
+      return res.status(404).json({ success: false, message: 'School not found' });
+    }
+
+    school.paymentMethods.push({
+      type,
+      label: label.trim(),
+      upiId: upiId?.trim() || '',
+      payeeName: payeeName?.trim() || school.name || '',
+      bankName: bankName?.trim() || '',
+      accountHolder: accountHolder?.trim() || school.name || '',
+      accountNumber: accountNumber?.trim() || '',
+      ifscCode: ifscCode?.trim().toUpperCase() || '',
+      instructions: instructions?.trim() || '',
+      isActive: true,
+    });
+
+    await school.save();
+    res.status(201).json({
+      success: true,
+      message: 'Payment method added successfully!',
+      data: school.paymentMethods,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const updatePaymentMethod = async (req, res, next) => {
+  try {
+    const schoolId = getSchoolId(req);
+    const { methodId } = req.params;
+    const school = await School.findById(schoolId);
+    if (!school) {
+      return res.status(404).json({ success: false, message: 'School not found' });
+    }
+
+    const method = school.paymentMethods.id(methodId);
+    if (!method) {
+      return res.status(404).json({ success: false, message: 'Payment method not found' });
+    }
+
+    const fields = [
+      'type',
+      'label',
+      'upiId',
+      'payeeName',
+      'bankName',
+      'accountHolder',
+      'accountNumber',
+      'ifscCode',
+      'instructions',
+      'isActive',
+    ];
+    for (const f of fields) {
+      if (req.body[f] !== undefined) {
+        method[f] = typeof req.body[f] === 'string' ? req.body[f].trim() : req.body[f];
+      }
+    }
+
+    await school.save();
+    res.status(200).json({
+      success: true,
+      message: 'Payment method updated!',
+      data: school.paymentMethods,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const deletePaymentMethod = async (req, res, next) => {
+  try {
+    const schoolId = getSchoolId(req);
+    const { methodId } = req.params;
+    const school = await School.findById(schoolId);
+    if (!school) {
+      return res.status(404).json({ success: false, message: 'School not found' });
+    }
+
+    school.paymentMethods = school.paymentMethods.filter(
+      (m) => m._id.toString() !== methodId
+    );
+    await school.save();
+    res.status(200).json({
+      success: true,
+      message: 'Payment method removed!',
+      data: school.paymentMethods,
     });
   } catch (error) {
     next(error);
