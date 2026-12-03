@@ -32,7 +32,7 @@ const schoolSchema = new mongoose.Schema(
       {
         type: {
           type: String,
-          enum: ['UPI', 'BANK_TRANSFER', 'CHEQUE', 'OTHER'],
+          enum: ['CASH', 'UPI', 'BANK_TRANSFER'],
           required: true,
         },
         label: { type: String, required: true, trim: true },
