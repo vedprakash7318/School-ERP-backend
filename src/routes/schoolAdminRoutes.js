@@ -168,6 +168,11 @@ router.post('/classes', createClass);
 router.put('/classes/:id', updateClass);
 router.delete('/classes/:id', deleteClass);
 
+// Subject assignments (placed before /subjects/:id so 'assignments' is not treated as :id)
+router.get('/subjects/assignments', getAssignments);
+router.post('/subjects/assign', assignSubject);
+router.delete('/subjects/assignments/:id', removeAssignment);
+
 // Subjects
 router.get('/subjects', getSubjects);
 router.get('/subjects/:id', getSubjectById);

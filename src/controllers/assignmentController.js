@@ -66,7 +66,7 @@ export const assignSubject = async (req, res, next) => {
       },
       {
         staff: staffId,
-        periodsPerWeek: periodsPerWeek ? parseInt(periodsPerWeek) : 5,
+        periodsPerWeek: periodsPerWeek ? parseInt(periodsPerWeek, 10) || 0 : 0,
       },
       { upsert: true, new: true, setDefaultsOnInsert: true }
     )
