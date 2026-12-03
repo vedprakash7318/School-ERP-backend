@@ -10,10 +10,41 @@ import {
 } from '../models/index.js';
 import { getSchoolId } from '../utils/schoolHelper.js';
 
+// Helper: Ensure any active Principal User in this school has a linked Staff entry with designation 'Principal'
+const ensurePrincipalInStaff = async (schoolId) => {
+  const principals = await User.find({
+    school: schoolId,
+    role: 'PRINCIPAL',
+    status: { $ne: 'BLOCKED' },
+  }).lean();
+
+  for (const p of principals) {
+    const cleanEmail = (p.email || '').toLowerCase().trim();
+    const existing = cleanEmail
+      ? await Staff.findOne({ school: schoolId, email: cleanEmail }).lean()
+      : null;
+
+    if (!existing) {
+      await Staff.create({
+        school: schoolId,
+        employeeCode: 'PRINCIPAL',
+        name: p.name,
+        email: cleanEmail || undefined,
+        phone: p.phone?.trim() || 'N/A',
+        designation: 'Principal',
+        department: 'Administration',
+        joiningDate: p.createdAt || new Date(),
+        status: p.status === 'ACTIVE' ? 'ACTIVE' : 'INACTIVE',
+      }).catch(() => {});
+    }
+  }
+};
+
 // 1. Get Approved Staff list with server-side pagination, search & status filter
 export const getStaffList = async (req, res, next) => {
   try {
     const schoolId = getSchoolId(req);
+    await ensurePrincipalInStaff(schoolId);
     const page = parseInt(req.query.page) || 1;
     const limit = parseInt(req.query.limit) || 10;
     const search = req.query.search ? req.query.search.trim() : '';

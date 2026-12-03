@@ -1,5 +1,5 @@
 import bcrypt from 'bcryptjs';
-import { School, SchoolSubscription, User } from '../models/index.js';
+import { School, SchoolSubscription, User, Staff } from '../models/index.js';
 import { getSchoolId } from '../utils/schoolHelper.js';
 
 // Get Global School Settings & Branding
@@ -181,6 +181,24 @@ export const createSchoolUser = async (req, res, next) => {
 
     const newUser = await User.create(userPayload);
 
+    if (role === 'PRINCIPAL') {
+      const cleanEmail = newUser.email.toLowerCase().trim();
+      const existingStaff = await Staff.findOne({ school: schoolId, email: cleanEmail });
+      if (!existingStaff) {
+        await Staff.create({
+          school: schoolId,
+          employeeCode: 'PRINCIPAL',
+          name: newUser.name,
+          email: cleanEmail,
+          phone: newUser.phone || 'N/A',
+          designation: 'Principal',
+          department: 'Administration',
+          joiningDate: new Date(),
+          status: 'ACTIVE',
+        }).catch(() => {});
+      }
+    }
+
     res.status(201).json({
       success: true,
       message: `${role === 'PRINCIPAL' ? 'Principal' : 'Staff'} account created successfully! Password: ${initialPassword}`,
@@ -234,6 +252,16 @@ export const updateSchoolPrincipal = async (req, res, next) => {
     }
 
     await principal.save();
+
+    await Staff.findOneAndUpdate(
+      { school: schoolId, email: principal.email },
+      {
+        name: principal.name,
+        phone: principal.phone || 'N/A',
+        designation: 'Principal',
+        status: principal.status === 'ACTIVE' ? 'ACTIVE' : 'INACTIVE',
+      }
+    ).catch(() => {});
 
     const returnMsg = (password && !name && !email && !permissions)
       ? 'Principal login password reset successfully!'
