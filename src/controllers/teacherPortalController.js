@@ -259,6 +259,7 @@ export const updateMyClassStudent = async (req, res, next) => {
       'gender',
       'dob',
       'bloodGroup',
+      'aadharNo',
       'category',
       'parentName',
       'motherName',

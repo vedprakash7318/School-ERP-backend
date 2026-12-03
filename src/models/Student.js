@@ -28,6 +28,7 @@ const studentSchema = new mongoose.Schema(
     },
     dob: { type: Date },
     bloodGroup: { type: String, trim: true },
+    aadharNo: { type: String, trim: true, default: '' },
     category: { type: String, default: 'GENERAL' },
     nationality: { type: String, default: 'Indian' },
     photo: { type: String, default: null }, // e.g. /uploads/students/xyz.jpg or Base64

@@ -241,6 +241,7 @@ export const createStudent = async (req, res, next) => {
       gender,
       dob,
       bloodGroup,
+      aadharNo,
       category,
       nationality,
       photo,
@@ -398,6 +399,7 @@ export const createStudent = async (req, res, next) => {
       gender: gender || 'MALE',
       dob: dob ? new Date(dob) : null,
       bloodGroup: bloodGroup || '',
+      aadharNo: aadharNo ? String(aadharNo).replace(/\D/g, '').slice(0, 12) : '',
       category: category || 'GENERAL',
       nationality: nationality || 'Indian',
       photo: photo || null,
@@ -461,6 +463,9 @@ export const updateStudent = async (req, res, next) => {
     }
     if (typeof updateData.documentsChecked === 'object') {
       updateData.documentsChecked = JSON.stringify(updateData.documentsChecked);
+    }
+    if (updateData.aadharNo !== undefined) {
+      updateData.aadharNo = String(updateData.aadharNo).replace(/\D/g, '').slice(0, 12);
     }
 
     const updated = await Student.findOneAndUpdate(

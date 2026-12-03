@@ -140,6 +140,7 @@ router.delete('/students/:id', deleteStudent);
 router.get('/fee-structures', getFeeStructures);
 router.get('/fee-structures/:id', getFeeStructureById);
 router.post('/fee-structures', saveFeeStructure);
+router.put('/fee-structures/:id', saveFeeStructure);
 router.delete('/fee-structures/:id', deleteFeeStructure);
 router.post('/fees/collect', collectFee);
 router.get('/fees/receipts', getFeeReceipts);

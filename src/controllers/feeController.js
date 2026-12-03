@@ -75,18 +75,25 @@ export const saveFeeStructure = async (req, res, next) => {
       };
     });
 
+    const filter = req.params.id
+      ? { _id: req.params.id, school: schoolId }
+      : {
+          school: schoolId,
+          academicSession: academicSessionId,
+          className: className.trim(),
+        };
+
     const structure = await FeeStructure.findOneAndUpdate(
+      filter,
       {
         school: schoolId,
         academicSession: academicSessionId,
         className: className.trim(),
-      },
-      {
         billingCycle: billingCycle || 'MONTHLY',
         totalAnnualFee,
         heads: formattedHeads,
       },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: !req.params.id, new: true, setDefaultsOnInsert: true }
     ).populate('academicSession', 'name isActive');
 
     res.status(200).json({
