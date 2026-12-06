@@ -68,8 +68,6 @@ async function seed() {
       price: 99,
       durationDays: 1,
       description: 'Single day evaluation license with full feature access.',
-      maxStudents: 50,
-      maxStaff: 10,
       isActive: true,
     },
     {
@@ -78,8 +76,6 @@ async function seed() {
       price: 499,
       durationDays: 7,
       description: 'Weekly flexible plan for fast-growing preschools & tutorials.',
-      maxStudents: 150,
-      maxStaff: 20,
       isActive: true,
     },
     {
@@ -88,8 +84,6 @@ async function seed() {
       price: 1999,
       durationDays: 30,
       description: 'Ideal monthly subscription for primary & middle schools.',
-      maxStudents: 500,
-      maxStaff: 50,
       isActive: true,
     },
     {
@@ -98,8 +92,6 @@ async function seed() {
       price: 4999,
       durationDays: 90,
       description: 'Covers a full academic quarter with discounted billing.',
-      maxStudents: 1000,
-      maxStaff: 80,
       isActive: true,
     },
     {
@@ -108,8 +100,6 @@ async function seed() {
       price: 14999,
       durationDays: 365,
       description: 'Comprehensive 365-day license with unlimited academic reports.',
-      maxStudents: 5000,
-      maxStaff: 250,
       isActive: true,
     },
   ]);

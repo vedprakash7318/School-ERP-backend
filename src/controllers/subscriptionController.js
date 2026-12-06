@@ -25,7 +25,7 @@ export const getAllPlans = async (req, res, next) => {
 // Super Admin: Create a new Subscription Plan
 export const createPlan = async (req, res, next) => {
   try {
-    const { name, billingCycle, price, durationDays, description, maxStudents, maxStaff } = req.body;
+    const { name, billingCycle, price, durationDays, description } = req.body;
 
     if (!name || !billingCycle || price === undefined || !durationDays) {
       return res.status(400).json({
@@ -48,8 +48,6 @@ export const createPlan = async (req, res, next) => {
       price: parseFloat(price),
       durationDays: parseInt(durationDays),
       description: description || '',
-      maxStudents: maxStudents ? parseInt(maxStudents) : 1000,
-      maxStaff: maxStaff ? parseInt(maxStaff) : 100,
       isActive: true,
     });
 
@@ -67,7 +65,7 @@ export const createPlan = async (req, res, next) => {
 export const updatePlan = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const { name, billingCycle, price, durationDays, description, maxStudents, maxStaff, isActive } = req.body;
+    const { name, billingCycle, price, durationDays, description, isActive } = req.body;
 
     const dataToUpdate = {};
     if (name) dataToUpdate.name = name;
@@ -75,8 +73,6 @@ export const updatePlan = async (req, res, next) => {
     if (price !== undefined) dataToUpdate.price = parseFloat(price);
     if (durationDays) dataToUpdate.durationDays = parseInt(durationDays);
     if (description !== undefined) dataToUpdate.description = description;
-    if (maxStudents) dataToUpdate.maxStudents = parseInt(maxStudents);
-    if (maxStaff) dataToUpdate.maxStaff = parseInt(maxStaff);
     if (isActive !== undefined) dataToUpdate.isActive = isActive;
 
     const updated = await SubscriptionPlan.findByIdAndUpdate(id, dataToUpdate, { new: true });

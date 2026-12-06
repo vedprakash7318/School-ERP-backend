@@ -435,8 +435,6 @@ export const registerTrialSchool = async (req, res, next) => {
         price: 0,
         durationDays: 7,
         description: 'Complimentary 7-day full-feature trial for new schools.',
-        maxStudents: 500,
-        maxStaff: 50,
         isActive: true,
       }));
 

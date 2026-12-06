@@ -11,8 +11,6 @@ const subscriptionPlanSchema = new mongoose.Schema(
     price: { type: Number, required: true, min: 0 },
     durationDays: { type: Number, required: true, min: 1 },
     description: { type: String },
-    maxStudents: { type: Number, default: 1000 },
-    maxStaff: { type: Number, default: 100 },
     isActive: { type: Boolean, default: true },
   },
   {
