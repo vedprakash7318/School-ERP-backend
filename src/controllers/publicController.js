@@ -306,28 +306,14 @@ export const getPublicLandingData = async (req, res, next) => {
 
     const formattedPlans = plans.map((p) => ({ ...p, id: p._id.toString() }));
     const trialPlan =
-      formattedPlans.find((p) => Number(p.price) === 0 || /trial/i.test(p.name)) || {
-        id: 'default-trial',
-        name: '7-Day Free Trial',
-        billingCycle: 'WEEKLY',
-        price: 0,
-        durationDays: 7,
-        description: 'Full ERP access with your own school portal URL, student admission, fee ledger & GPS attendance.',
-        maxStudents: 500,
-        maxStaff: 50,
-        isFreeTrial: true,
-      };
+      formattedPlans.find((p) => Number(p.price) === 0 || /free\s*trial/i.test(p.name)) || null;
 
     const paidPlans = formattedPlans.filter((p) => Number(p.price) > 0);
 
     res.status(200).json({
       success: true,
       data: {
-        trialPlan: {
-          ...trialPlan,
-          durationDays: Number(trialPlan.durationDays) || 7,
-          price: 0,
-        },
+        trialPlan,
         plans: paidPlans,
         allPlans: formattedPlans,
         stats: {
