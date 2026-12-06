@@ -52,7 +52,7 @@ export const getFeeStructures = async (req, res, next) => {
   }
 };
 
-// 2. Create or Update Fee Structure
+// 2. Create or Update Fee Structure (prevent duplicate fee structure for the same class)
 export const saveFeeStructure = async (req, res, next) => {
   try {
     const schoolId = getSchoolId(req);
@@ -62,6 +62,25 @@ export const saveFeeStructure = async (req, res, next) => {
       return res.status(400).json({
         success: false,
         message: 'Class Name, Academic Session, and at least one Fee Head are required.',
+      });
+    }
+
+    const cleanClassName = className.trim();
+    const escapedClassName = cleanClassName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const duplicateFilter = {
+      school: schoolId,
+      academicSession: academicSessionId,
+      className: { $regex: new RegExp(`^${escapedClassName}$`, 'i') },
+    };
+    if (req.params.id) {
+      duplicateFilter._id = { $ne: req.params.id };
+    }
+
+    const existingStructure = await FeeStructure.findOne(duplicateFilter).lean();
+    if (existingStructure) {
+      return res.status(400).json({
+        success: false,
+        message: `Fee structure for "${cleanClassName}" already exists in this academic session. Please edit the existing structure instead.`,
       });
     }
 
@@ -77,26 +96,35 @@ export const saveFeeStructure = async (req, res, next) => {
       };
     });
 
-    const filter = req.params.id
-      ? { _id: req.params.id, school: schoolId }
-      : {
+    let structure;
+    if (req.params.id) {
+      structure = await FeeStructure.findOneAndUpdate(
+        { _id: req.params.id, school: schoolId },
+        {
           school: schoolId,
           academicSession: academicSessionId,
-          className: className.trim(),
-        };
+          className: cleanClassName,
+          billingCycle: billingCycle || 'MONTHLY',
+          totalAnnualFee,
+          heads: formattedHeads,
+        },
+        { new: true }
+      ).populate('academicSession', 'name isActive');
 
-    const structure = await FeeStructure.findOneAndUpdate(
-      filter,
-      {
+      if (!structure) {
+        return res.status(404).json({ success: false, message: 'Fee structure not found' });
+      }
+    } else {
+      const created = await FeeStructure.create({
         school: schoolId,
         academicSession: academicSessionId,
-        className: className.trim(),
+        className: cleanClassName,
         billingCycle: billingCycle || 'MONTHLY',
         totalAnnualFee,
         heads: formattedHeads,
-      },
-      { upsert: !req.params.id, new: true, setDefaultsOnInsert: true }
-    ).populate('academicSession', 'name isActive');
+      });
+      structure = await FeeStructure.findById(created._id).populate('academicSession', 'name isActive');
+    }
 
     res.status(200).json({
       success: true,
@@ -104,6 +132,12 @@ export const saveFeeStructure = async (req, res, next) => {
       data: structure,
     });
   } catch (error) {
+    if (error.code === 11000) {
+      return res.status(400).json({
+        success: false,
+        message: 'A fee structure for this class already exists in the selected academic session.',
+      });
+    }
     next(error);
   }
 };

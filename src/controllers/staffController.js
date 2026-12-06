@@ -52,8 +52,32 @@ export const getStaffList = async (req, res, next) => {
 
     const skip = (page - 1) * limit;
 
+    const principalUsers = await User.find({
+      school: schoolId,
+      role: 'PRINCIPAL',
+      status: { $ne: 'BLOCKED' },
+    })
+      .select('email')
+      .lean();
+    const principalEmails = new Set(
+      principalUsers.map((p) => (p.email || '').toLowerCase().trim()).filter(Boolean)
+    );
+    const requesterEmail = (req.user?.email || '').toLowerCase().trim();
+
     const query = { school: schoolId };
     if (status) query.status = status;
+
+    // When a Principal is logged in, hide Principal/self entries from the Staff directory
+    if (req.user?.role === 'PRINCIPAL') {
+      const excludedEmails = new Set(principalEmails);
+      if (requesterEmail) excludedEmails.add(requesterEmail);
+      query.employeeCode = { $ne: 'PRINCIPAL' };
+      query.designation = { $not: /^principal$/i };
+      if (excludedEmails.size > 0) {
+        query.email = { $nin: Array.from(excludedEmails) };
+      }
+    }
+
     if (search) {
       const regex = new RegExp(search, 'i');
       query.$or = [
@@ -100,12 +124,23 @@ export const getStaffList = async (req, res, next) => {
       classesByStaff[sid].push({ ...c, id: c._id.toString() });
     });
 
-    const staff = staffDocs.map((member) => ({
-      ...member,
-      id: member._id.toString(),
-      assignments: assignmentsByStaff[member._id.toString()] || [],
-      classesTaught: classesByStaff[member._id.toString()] || [],
-    }));
+    const staff = staffDocs.map((member) => {
+      const memberEmail = (member.email || '').toLowerCase().trim();
+      const isPrincipal =
+        member.employeeCode === 'PRINCIPAL' ||
+        (member.designation || '').toLowerCase().trim() === 'principal' ||
+        (memberEmail && principalEmails.has(memberEmail));
+      const isSelf = Boolean(requesterEmail && memberEmail && memberEmail === requesterEmail);
+
+      return {
+        ...member,
+        id: member._id.toString(),
+        isPrincipal,
+        isSelf,
+        assignments: assignmentsByStaff[member._id.toString()] || [],
+        classesTaught: classesByStaff[member._id.toString()] || [],
+      };
+    });
 
     res.status(200).json({
       success: true,
@@ -155,9 +190,9 @@ export const createStaff = async (req, res, next) => {
     if (!email || !email.trim()) {
       return res.status(400).json({ success: false, message: 'Email Address is required for teacher/staff login.' });
     }
-    if (!designation || !designation.trim()) {
-      return res.status(400).json({ success: false, message: 'Designation is required.' });
-    }
+
+    const finalDesignation = (designation || '').trim() || 'Teacher';
+    const finalDepartment = (department || '').trim();
 
     const cleanEmail = email.toLowerCase().trim();
     const cleanPhone = phone.trim();
@@ -176,8 +211,8 @@ export const createStaff = async (req, res, next) => {
       name: name.trim(),
       email: cleanEmail,
       phone: cleanPhone,
-      designation: designation.trim(),
-      department: department ? department.trim() : '',
+      designation: finalDesignation,
+      department: finalDepartment,
       qualification: qualification ? qualification.trim() : '',
       joiningDate: joiningDate ? new Date(joiningDate) : new Date(),
       status: status || 'ACTIVE',
@@ -286,10 +321,28 @@ export const deleteStaff = async (req, res, next) => {
     const schoolId = getSchoolId(req);
     const { id } = req.params;
 
-    const staff = await Staff.findOneAndDelete({ _id: id, school: schoolId });
-    if (!staff) {
+    const existing = await Staff.findOne({ _id: id, school: schoolId }).lean();
+    if (!existing) {
       return res.status(404).json({ success: false, message: 'Staff member not found' });
     }
+
+    const requesterEmail = (req.user?.email || '').toLowerCase().trim();
+    const targetEmail = (existing.email || '').toLowerCase().trim();
+    const linkedUser = targetEmail ? await User.findOne({ email: targetEmail }).select('role').lean() : null;
+
+    if (
+      existing.employeeCode === 'PRINCIPAL' ||
+      (existing.designation || '').toLowerCase().trim() === 'principal' ||
+      linkedUser?.role === 'PRINCIPAL' ||
+      (requesterEmail && targetEmail && requesterEmail === targetEmail)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Principal or active self account cannot be deleted from the Staff directory.',
+      });
+    }
+
+    const staff = await Staff.findOneAndDelete({ _id: id, school: schoolId });
 
     // Clean up assignments, class teacher pointers & User login account
     await Promise.all([
