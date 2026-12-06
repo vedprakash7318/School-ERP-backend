@@ -73,6 +73,7 @@ import {
   deleteStudent,
   approveStudent,
   getStudentProfile,
+  promoteStudent,
 } from '../controllers/studentController.js';
 
 // Settings & Branding
@@ -138,6 +139,7 @@ router.get('/students/:id/profile', getStudentProfile);
 router.get('/students/:id', getStudentById);
 router.put('/students/:id', updateStudent);
 router.patch('/students/:id/approve', approveStudent);
+router.post('/students/:id/promote', promoteStudent);
 router.delete('/students/:id', deleteStudent);
 
 // Fee structures & accounting

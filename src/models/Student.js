@@ -50,6 +50,11 @@ const studentSchema = new mongoose.Schema(
     healthNotes: { type: String, trim: true },
     documentsChecked: { type: String, default: '[]' },
     declarationAccepted: { type: Boolean, default: true },
+    admissionDate: { type: Date, default: null },
+    isPromoted: { type: Boolean, default: false },
+    promotedFromClass: { type: String, trim: true, default: '' },
+    promotedAt: { type: Date, default: null },
+    chargeAdmissionFeeOnPromotion: { type: Boolean, default: null },
     status: {
       type: String,
       enum: ['ACTIVE', 'PENDING', 'INACTIVE', 'TRANSFERRED'],

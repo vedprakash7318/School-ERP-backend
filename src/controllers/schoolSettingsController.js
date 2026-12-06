@@ -43,11 +43,21 @@ export const getSchoolSettings = async (req, res, next) => {
   }
 };
 
-// Update School Settings & Branding (Logo URL/Base64, Name, Phone, Email, Admission Prefix)
+// Update School Settings & Branding (Logo URL/Base64, Name, Phone, Email, Admission Prefix, Promotion Fee Policy)
 export const updateSchoolSettings = async (req, res, next) => {
   try {
     const schoolId = getSchoolId(req);
-    const { name, email, phone, address, city, state, admissionPrefix, logo } = req.body;
+    const {
+      name,
+      email,
+      phone,
+      address,
+      city,
+      state,
+      admissionPrefix,
+      logo,
+      chargeAdmissionFeeOnPromotion,
+    } = req.body;
 
     const dataToUpdate = {};
     if (name) dataToUpdate.name = name.trim();
@@ -58,6 +68,9 @@ export const updateSchoolSettings = async (req, res, next) => {
     if (state !== undefined) dataToUpdate.state = state;
     if (admissionPrefix) dataToUpdate.admissionPrefix = admissionPrefix.trim().toUpperCase();
     if (logo !== undefined) dataToUpdate.logo = logo; // Local upload URL (/uploads/logos/xyz.png) or Base64
+    if (chargeAdmissionFeeOnPromotion !== undefined) {
+      dataToUpdate.chargeAdmissionFeeOnPromotion = Boolean(chargeAdmissionFeeOnPromotion);
+    }
 
     const updated = await School.findByIdAndUpdate(schoolId, dataToUpdate, { new: true });
 

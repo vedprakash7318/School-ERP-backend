@@ -5,6 +5,7 @@ const feeHeadSchema = new mongoose.Schema(
     name: { type: String, required: true, trim: true },
     amount: { type: Number, required: true, min: 0 },
     frequency: { type: Number, default: 1 }, // 12=Monthly, 4=Quarterly, 2=Half-Yearly, 1=Annual
+    isAdmissionFee: { type: Boolean, default: false },
   },
   {
     toJSON: {

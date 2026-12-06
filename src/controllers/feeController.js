@@ -93,6 +93,7 @@ export const saveFeeStructure = async (req, res, next) => {
         name: h.name.trim(),
         amount: amt,
         frequency: freq,
+        isAdmissionFee: Boolean(h.isAdmissionFee) || /admission/i.test(h.name || ''),
       };
     });
 
@@ -372,7 +373,7 @@ export const getStudentFeeLedger = async (req, res, next) => {
         .populate('classRoom')
         .populate('academicSession'),
       FeePayment.find({ school: schoolId, student: studentId }).sort({ paymentDate: -1 }),
-      School.findById(schoolId).select('name logo phone email address admissionPrefix'),
+      School.findById(schoolId).select('name logo phone email address admissionPrefix chargeAdmissionFeeOnPromotion'),
     ]);
 
     if (!student) {
@@ -381,22 +382,34 @@ export const getStudentFeeLedger = async (req, res, next) => {
 
     // Determine applicable fee structure
     let feeStructure = null;
-    if (student.classRoom) {
-      let targetSessionId = student.academicSession?._id || student.academicSession;
-      if (!targetSessionId) {
-        const activeSess = await AcademicSession.findOne({ school: schoolId, isActive: true });
-        if (activeSess) targetSessionId = activeSess._id;
-      }
-      if (targetSessionId) {
-        feeStructure = await FeeStructure.findOne({
-          school: schoolId,
-          academicSession: targetSessionId,
-          className: student.classRoom.name,
-        });
-      }
+    let targetSessionId = student.academicSession?._id || student.academicSession;
+    if (!targetSessionId) {
+      const activeSess = await AcademicSession.findOne({ school: schoolId, isActive: true });
+      if (activeSess) targetSessionId = activeSess._id;
+    }
+    if (student.classRoom && targetSessionId) {
+      feeStructure = await FeeStructure.findOne({
+        school: schoolId,
+        academicSession: targetSessionId,
+        className: student.classRoom.name,
+      });
     }
 
-    const ledger = computeStudentFeeLedger({ student, feeStructure, payments });
+    const ledgerPayments = payments.filter((p) => {
+      if (
+        targetSessionId &&
+        p.academicSession &&
+        p.academicSession.toString() !== targetSessionId.toString()
+      ) {
+        return false;
+      }
+      if (student.isPromoted && student.promotedAt && new Date(p.paymentDate) < new Date(student.promotedAt)) {
+        return false;
+      }
+      return true;
+    });
+
+    const ledger = computeStudentFeeLedger({ student, feeStructure, payments: ledgerPayments, school });
 
     res.status(200).json({
       success: true,

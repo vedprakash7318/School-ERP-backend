@@ -1,27 +1,61 @@
 /**
- * Computes a student's real-life fee ledger from their admission month
+ * Computes a student's real-life fee ledger from their admission/promotion month
  * through the active academic session, separating:
- * - Months before admission (excluded / not charged)
+ * - Months before admission/promotion (excluded / not charged)
+ * - Promoted students: skips Admission Fee heads unless school/student policy charges it
  * - Due till current month (elapsed months + one-time/annual fees)
  * - Upcoming future months in the session
  * - FIFO payment allocation across one-time fees and monthly fees
  */
-export const computeStudentFeeLedger = ({ student, feeStructure, payments = [] }) => {
+export const isAdmissionFeeHead = (head) => {
+  if (!head) return false;
+  if (head.isAdmissionFee === true) return true;
+  return /admission/i.test(head.name || '');
+};
+
+export const computeStudentFeeLedger = ({ student, feeStructure, payments = [], school = null }) => {
   const totalPaid = payments.reduce((sum, p) => sum + (Number(p.amountPaid) || 0), 0);
   const fullAnnualStructureFee = feeStructure ? Number(feeStructure.totalAnnualFee) || 0 : 0;
 
-  const monthlyHeads = (feeStructure?.heads || []).filter((h) => Number(h.frequency) === 12);
-  const monthlyFeeAmount = monthlyHeads.reduce((sum, h) => sum + (Number(h.amount) || 0), 0);
-  const oneTimeFeeAmount = Math.max(0, fullAnnualStructureFee - monthlyFeeAmount * 12);
+  const isPromoted = Boolean(student?.isPromoted);
+  const effectiveChargeAdmissionOnPromotion =
+    student?.chargeAdmissionFeeOnPromotion !== null &&
+    student?.chargeAdmissionFeeOnPromotion !== undefined
+      ? Boolean(student.chargeAdmissionFeeOnPromotion)
+      : Boolean(school?.chargeAdmissionFeeOnPromotion);
+  const shouldSkipAdmissionFee = isPromoted && !effectiveChargeAdmissionOnPromotion;
 
-  const sessionStart = student.academicSession?.startDate
+  const heads = feeStructure?.heads || [];
+  const skippedAdmissionAmount = shouldSkipAdmissionFee
+    ? heads
+        .filter((h) => isAdmissionFeeHead(h))
+        .reduce((sum, h) => sum + (Number(h.amount) || 0) * (parseInt(h.frequency, 10) || 1), 0)
+    : 0;
+
+  const activeHeads = shouldSkipAdmissionFee ? heads.filter((h) => !isAdmissionFeeHead(h)) : heads;
+  const monthlyHeads = activeHeads.filter((h) => Number(h.frequency) === 12);
+  const monthlyFeeAmount = monthlyHeads.reduce((sum, h) => sum + (Number(h.amount) || 0), 0);
+  const nonMonthlyAnnualFee = activeHeads
+    .filter((h) => Number(h.frequency) !== 12)
+    .reduce((sum, h) => sum + (Number(h.amount) || 0) * (parseInt(h.frequency, 10) || 1), 0);
+
+  const oneTimeFeeAmount =
+    heads.length > 0
+      ? Math.max(0, nonMonthlyAnnualFee)
+      : Math.max(0, fullAnnualStructureFee - monthlyFeeAmount * 12 - skippedAdmissionAmount);
+
+  const sessionStart = student?.academicSession?.startDate
     ? new Date(student.academicSession.startDate)
     : new Date(new Date().getFullYear(), 3, 1); // April default
   const startYear = sessionStart.getFullYear();
   const startMonthIdx = sessionStart.getMonth();
 
-  // Admission month (use admissionDate if present, otherwise createdAt)
-  const rawAdmDate = student.admissionDate || student.createdAt || new Date();
+  // Admission/promotion month (use admissionDate or promotedAt if present, otherwise createdAt)
+  const rawAdmDate =
+    student?.admissionDate ||
+    (isPromoted && student?.promotedAt ? student.promotedAt : null) ||
+    student?.createdAt ||
+    new Date();
   const admDate = new Date(rawAdmDate);
   const admMonthStart = new Date(admDate.getFullYear(), admDate.getMonth(), 1);
 
@@ -96,6 +130,11 @@ export const computeStudentFeeLedger = ({ student, feeStructure, payments = [] }
     isSessionFullyPaid: sessionBalanceDue === 0,
     applicableMonthsCount,
     elapsedApplicableMonthsCount,
+    isPromoted,
+    promotedFromClass: student?.promotedFromClass || '',
+    admissionFeeSkipped: shouldSkipAdmissionFee,
+    skippedAdmissionAmount,
+    chargeAdmissionFeeOnPromotion: effectiveChargeAdmissionOnPromotion,
     admissionMonthLabel: admMonthStart.toLocaleDateString('en-IN', {
       month: 'short',
       year: 'numeric',

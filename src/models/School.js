@@ -6,6 +6,7 @@ const schoolSchema = new mongoose.Schema(
     slug: { type: String, required: true, unique: true, lowercase: true, trim: true },
     code: { type: String, unique: true, sparse: true, uppercase: true, trim: true },
     admissionPrefix: { type: String, default: 'DPS', uppercase: true, trim: true },
+    chargeAdmissionFeeOnPromotion: { type: Boolean, default: false },
     logo: { type: String, default: null }, // Relative upload URL e.g. /uploads/logos/xyz.png or Base64
     email: { type: String, required: true, lowercase: true, trim: true },
     phone: { type: String, required: true, trim: true },

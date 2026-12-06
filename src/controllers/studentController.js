@@ -565,7 +565,7 @@ export const getStudentProfile = async (req, res, next) => {
         })
         .populate('academicSession'),
       FeePayment.find({ school: schoolId, student: id }).sort({ paymentDate: -1 }),
-      School.findById(schoolId).select('name logo phone email address admissionPrefix code'),
+      School.findById(schoolId).select('name logo phone email address admissionPrefix code chargeAdmissionFeeOnPromotion'),
     ]);
 
     if (!student) {
@@ -574,20 +574,32 @@ export const getStudentProfile = async (req, res, next) => {
 
     // Determine applicable fee structure
     let feeStructure = null;
-    if (student.classRoom) {
-      let targetSessionId = student.academicSession?._id || student.academicSession;
-      if (!targetSessionId) {
-        const activeSess = await AcademicSession.findOne({ school: schoolId, isActive: true });
-        if (activeSess) targetSessionId = activeSess._id;
-      }
-      if (targetSessionId) {
-        feeStructure = await FeeStructure.findOne({
-          school: schoolId,
-          academicSession: targetSessionId,
-          className: student.classRoom.name,
-        });
-      }
+    let targetSessionId = student.academicSession?._id || student.academicSession;
+    if (!targetSessionId) {
+      const activeSess = await AcademicSession.findOne({ school: schoolId, isActive: true });
+      if (activeSess) targetSessionId = activeSess._id;
     }
+    if (student.classRoom && targetSessionId) {
+      feeStructure = await FeeStructure.findOne({
+        school: schoolId,
+        academicSession: targetSessionId,
+        className: student.classRoom.name,
+      });
+    }
+
+    const ledgerPayments = payments.filter((p) => {
+      if (
+        targetSessionId &&
+        p.academicSession &&
+        p.academicSession.toString() !== targetSessionId.toString()
+      ) {
+        return false;
+      }
+      if (student.isPromoted && student.promotedAt && new Date(p.paymentDate) < new Date(student.promotedAt)) {
+        return false;
+      }
+      return true;
+    });
 
     // Fetch subjects assigned to this classroom
     let subjects = [];
@@ -606,7 +618,7 @@ export const getStudentProfile = async (req, res, next) => {
       return obj;
     });
 
-    const ledger = computeStudentFeeLedger({ student, feeStructure, payments });
+    const ledger = computeStudentFeeLedger({ student, feeStructure, payments: ledgerPayments, school });
 
     // Check if logged-in user is Class Teacher of this student
     let isClassTeacher = false;
@@ -704,6 +716,105 @@ export const getStudentById = async (req, res, next) => {
       data: student,
     });
   } catch (error) {
+    next(error);
+  }
+};
+
+// Promote Student to Next Class (e.g. LKG -> UKG) with optional Admission Fee policy
+export const promoteStudent = async (req, res, next) => {
+  try {
+    const schoolId = getSchoolId(req);
+    const { id } = req.params;
+    const {
+      targetClassId,
+      targetSessionId,
+      rollNo,
+      promotionDate,
+      chargeAdmissionFeeOnPromotion,
+    } = req.body;
+
+    if (!id || !mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(404).json({ success: false, message: 'Student not found' });
+    }
+    if (!targetClassId || !mongoose.Types.ObjectId.isValid(targetClassId)) {
+      return res.status(400).json({ success: false, message: 'Target class is required.' });
+    }
+
+    const [student, targetClass, activeSession] = await Promise.all([
+      Student.findOne({ _id: id, school: schoolId }).populate('classRoom', 'name section'),
+      ClassRoom.findOne({ _id: targetClassId, school: schoolId }).lean(),
+      AcademicSession.findOne({ school: schoolId, isActive: true }).lean(),
+    ]);
+
+    if (!student) {
+      return res.status(404).json({ success: false, message: 'Student not found' });
+    }
+    if (!targetClass) {
+      return res.status(404).json({ success: false, message: 'Target class not found' });
+    }
+    if (student.classRoom?._id?.toString() === targetClass._id.toString()) {
+      return res.status(400).json({
+        success: false,
+        message: 'Student is already in the selected class. Choose the next class to promote.',
+      });
+    }
+
+    const resolvedSessionId =
+      targetSessionId && mongoose.Types.ObjectId.isValid(targetSessionId)
+        ? targetSessionId
+        : activeSession?._id || student.academicSession || null;
+
+    let finalRollNo = rollNo ? String(rollNo).trim() : '';
+    if (!finalRollNo) {
+      const studentsInTarget = await Student.find({
+        school: schoolId,
+        classRoom: targetClass._id,
+        status: { $ne: 'DELETED' },
+      })
+        .select('rollNo')
+        .lean();
+      let maxRoll = 0;
+      for (const s of studentsInTarget) {
+        const n = parseInt(s.rollNo, 10);
+        if (!isNaN(n) && n > maxRoll) maxRoll = n;
+      }
+      finalRollNo = String(maxRoll + 1);
+    }
+
+    const previousClassLabel = student.classRoom
+      ? `${student.classRoom.name}${student.classRoom.section ? ` - ${student.classRoom.section}` : ''}`
+      : student.lastClass || '';
+    const promoTimestamp = promotionDate ? new Date(promotionDate) : new Date();
+
+    student.lastClass = previousClassLabel;
+    student.promotedFromClass = previousClassLabel;
+    student.promotedAt = promoTimestamp;
+    student.admissionDate = promoTimestamp;
+    student.isPromoted = true;
+    student.classRoom = targetClass._id;
+    student.academicSession = resolvedSessionId;
+    student.rollNo = finalRollNo;
+
+    if (chargeAdmissionFeeOnPromotion === null || chargeAdmissionFeeOnPromotion === '') {
+      student.chargeAdmissionFeeOnPromotion = null;
+    } else if (chargeAdmissionFeeOnPromotion !== undefined) {
+      student.chargeAdmissionFeeOnPromotion = Boolean(chargeAdmissionFeeOnPromotion);
+    }
+
+    await student.save();
+
+    res.status(200).json({
+      success: true,
+      message: `${student.firstName} promoted from ${previousClassLabel || 'previous class'} to ${targetClass.name} - ${targetClass.section} (Roll #${finalRollNo}).`,
+      data: student,
+    });
+  } catch (error) {
+    if (error.code === 11000) {
+      return res.status(400).json({
+        success: false,
+        message: 'Roll Number already exists in the selected target class. Please provide a different Roll No.',
+      });
+    }
     next(error);
   }
 };
