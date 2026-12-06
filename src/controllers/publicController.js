@@ -294,6 +294,58 @@ export const getPublicPlans = async (req, res, next) => {
   }
 };
 
+// Sales Website: Dynamic Landing Data (Live Plans + Trial Offer + Platform Stats)
+export const getPublicLandingData = async (req, res, next) => {
+  try {
+    const [plans, activeSchools, totalStudents, totalStaff] = await Promise.all([
+      SubscriptionPlan.find({ isActive: true }).sort({ price: 1, durationDays: 1 }).lean(),
+      School.countDocuments({ status: 'ACTIVE' }),
+      Student.countDocuments({ status: 'ACTIVE' }),
+      User.countDocuments({ role: { $in: ['TEACHER', 'STAFF', 'PRINCIPAL'] }, status: 'ACTIVE' }),
+    ]);
+
+    const formattedPlans = plans.map((p) => ({ ...p, id: p._id.toString() }));
+    const trialPlan =
+      formattedPlans.find((p) => Number(p.price) === 0 || /trial/i.test(p.name)) || {
+        id: 'default-trial',
+        name: '7-Day Free Trial',
+        billingCycle: 'WEEKLY',
+        price: 0,
+        durationDays: 7,
+        description: 'Full ERP access with your own school portal URL, student admission, fee ledger & GPS attendance.',
+        maxStudents: 500,
+        maxStaff: 50,
+        isFreeTrial: true,
+      };
+
+    const paidPlans = formattedPlans.filter((p) => Number(p.price) > 0);
+
+    res.status(200).json({
+      success: true,
+      data: {
+        trialPlan: {
+          ...trialPlan,
+          durationDays: Number(trialPlan.durationDays) || 7,
+          price: 0,
+        },
+        plans: paidPlans,
+        allPlans: formattedPlans,
+        stats: {
+          activeSchools,
+          totalStudents,
+          totalStaff,
+        },
+        support: {
+          hours: '9:00 AM – 7:00 PM Everyday',
+          phones: ['9569403372', '9793833451'],
+        },
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 // Sales Website: Submit an Enquiry / Callback Lead
 export const submitPublicEnquiry = async (req, res, next) => {
   try {
