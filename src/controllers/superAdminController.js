@@ -8,6 +8,7 @@ import {
   Student,
   Staff,
   ClassRoom,
+  Enquiry,
 } from '../models/index.js';
 
 // Super Admin: List all schools with server-side pagination, search & status filter
@@ -485,6 +486,61 @@ export const getSuperAdminDashboardStats = async (req, res, next) => {
         recentSchools,
       },
     });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Super Admin: Get Sales Enquiries & Free Trial Leads
+export const getEnquiries = async (req, res, next) => {
+  try {
+    const page = parseInt(req.query.page) || 1;
+    const limit = parseInt(req.query.limit) || 20;
+    const status = req.query.status || '';
+    const skip = (page - 1) * limit;
+
+    const query = {};
+    if (status) query.status = status;
+
+    const [total, enquiries] = await Promise.all([
+      Enquiry.countDocuments(query),
+      Enquiry.find(query)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .populate('school', 'name slug code status')
+        .lean(),
+    ]);
+
+    res.status(200).json({
+      success: true,
+      data: enquiries.map((e) => ({ ...e, id: e._id.toString() })),
+      pagination: {
+        page,
+        limit,
+        totalRecords: total,
+        totalPages: Math.ceil(total / limit),
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Super Admin: Update Enquiry Lead Status / Notes
+export const updateEnquiryStatus = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const { status, notes } = req.body;
+    const updates = {};
+    if (status) updates.status = status;
+    if (notes !== undefined) updates.notes = notes;
+
+    const updated = await Enquiry.findByIdAndUpdate(id, updates, { new: true });
+    if (!updated) {
+      return res.status(404).json({ success: false, message: 'Enquiry not found' });
+    }
+    res.status(200).json({ success: true, data: updated });
   } catch (error) {
     next(error);
   }

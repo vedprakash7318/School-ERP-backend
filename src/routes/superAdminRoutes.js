@@ -6,6 +6,8 @@ import {
   deleteSchool,
   updateSchoolAdmin,
   getSuperAdminDashboardStats,
+  getEnquiries,
+  updateEnquiryStatus,
 } from '../controllers/superAdminController.js';
 import {
   getAllPlans,
@@ -41,5 +43,9 @@ router.delete('/plans/:id', deletePlan);
 // Assign subscriptions & history
 router.post('/subscriptions/assign', assignSubscription);
 router.get('/subscriptions/history', getSubscriptionHistory);
+
+// Sales Enquiries & Trial Leads
+router.get('/enquiries', getEnquiries);
+router.patch('/enquiries/:id', updateEnquiryStatus);
 
 export default router;

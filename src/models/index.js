@@ -15,6 +15,7 @@ import Department from './Department.js';
 import Designation from './Designation.js';
 import StaffAttendance from './StaffAttendance.js';
 import AttendanceCalendarDay from './AttendanceCalendarDay.js';
+import Enquiry from './Enquiry.js';
 
 export {
   User,
@@ -34,4 +35,5 @@ export {
   Designation,
   StaffAttendance,
   AttendanceCalendarDay,
+  Enquiry,
 };
