@@ -8,6 +8,8 @@ import {
   getSuperAdminDashboardStats,
   getEnquiries,
   updateEnquiryStatus,
+  getSalesConfig,
+  updateSalesConfig,
 } from '../controllers/superAdminController.js';
 import {
   getAllPlans,
@@ -47,5 +49,7 @@ router.get('/subscriptions/history', getSubscriptionHistory);
 // Sales Enquiries & Trial Leads
 router.get('/enquiries', getEnquiries);
 router.patch('/enquiries/:id', updateEnquiryStatus);
+router.get('/sales-config', getSalesConfig);
+router.put('/sales-config', updateSalesConfig);
 
 export default router;

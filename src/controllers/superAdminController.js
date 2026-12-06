@@ -9,6 +9,7 @@ import {
   Staff,
   ClassRoom,
   Enquiry,
+  PlatformConfig,
 } from '../models/index.js';
 
 // Super Admin: List all schools with server-side pagination, search & status filter
@@ -414,6 +415,8 @@ export const getSuperAdminDashboardStats = async (req, res, next) => {
       totalStaff,
       plans,
       activeSubscriptions,
+      trialSignupsCount,
+      enquiriesCount,
     ] = await Promise.all([
       School.countDocuments(),
       School.countDocuments({ status: 'ACTIVE' }),
@@ -425,6 +428,8 @@ export const getSuperAdminDashboardStats = async (req, res, next) => {
         status: 'ACTIVE',
         endDate: { $gte: new Date() },
       }),
+      Enquiry.countDocuments({ source: 'TRIAL_SIGNUP' }),
+      Enquiry.countDocuments({ source: 'WEBSITE' }),
     ]);
 
     const recentSchoolsDocs = await School.find()
@@ -483,6 +488,8 @@ export const getSuperAdminDashboardStats = async (req, res, next) => {
         totalStaff,
         totalPlans: plans,
         activeSubscriptions,
+        trialSignupsCount,
+        enquiriesCount,
         recentSchools,
       },
     });
@@ -497,12 +504,14 @@ export const getEnquiries = async (req, res, next) => {
     const page = parseInt(req.query.page) || 1;
     const limit = parseInt(req.query.limit) || 20;
     const status = req.query.status || '';
+    const source = req.query.source || '';
     const skip = (page - 1) * limit;
 
     const query = {};
     if (status) query.status = status;
+    if (source) query.source = source;
 
-    const [total, enquiries] = await Promise.all([
+    const [total, enquiries, trialsCount, enquiriesCount, convertedCount] = await Promise.all([
       Enquiry.countDocuments(query),
       Enquiry.find(query)
         .sort({ createdAt: -1 })
@@ -510,11 +519,20 @@ export const getEnquiries = async (req, res, next) => {
         .limit(limit)
         .populate('school', 'name slug code status')
         .lean(),
+      Enquiry.countDocuments({ source: 'TRIAL_SIGNUP' }),
+      Enquiry.countDocuments({ source: 'WEBSITE' }),
+      Enquiry.countDocuments({ status: 'CONVERTED' }),
     ]);
 
     res.status(200).json({
       success: true,
       data: enquiries.map((e) => ({ ...e, id: e._id.toString() })),
+      summary: {
+        trialsCount,
+        enquiriesCount,
+        convertedCount,
+        totalLeads: trialsCount + enquiriesCount,
+      },
       pagination: {
         page,
         limit,
@@ -541,6 +559,58 @@ export const updateEnquiryStatus = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Enquiry not found' });
     }
     res.status(200).json({ success: true, data: updated });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Super Admin: Get Sales Website App Download & Redirect Settings
+export const getSalesConfig = async (req, res, next) => {
+  try {
+    let config = await PlatformConfig.findOne({ key: 'global' }).lean();
+    if (!config) {
+      config = await PlatformConfig.create({
+        key: 'global',
+        appDownloadUrl: '',
+        schoolAppUrl: '',
+        allowWebRedirect: false,
+      });
+    }
+    res.status(200).json({
+      success: true,
+      data: {
+        appDownloadUrl: config.appDownloadUrl || '',
+        schoolAppUrl: config.schoolAppUrl || '',
+        allowWebRedirect: Boolean(config.allowWebRedirect),
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Super Admin: Update Sales Website App Download & Redirect Settings
+export const updateSalesConfig = async (req, res, next) => {
+  try {
+    const { appDownloadUrl, schoolAppUrl, allowWebRedirect } = req.body;
+    const updated = await PlatformConfig.findOneAndUpdate(
+      { key: 'global' },
+      {
+        appDownloadUrl: (appDownloadUrl || '').trim(),
+        schoolAppUrl: (schoolAppUrl || '').trim(),
+        allowWebRedirect: Boolean(allowWebRedirect),
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+    res.status(200).json({
+      success: true,
+      message: 'App Download & Redirect settings saved!',
+      data: {
+        appDownloadUrl: updated.appDownloadUrl || '',
+        schoolAppUrl: updated.schoolAppUrl || '',
+        allowWebRedirect: Boolean(updated.allowWebRedirect),
+      },
+    });
   } catch (error) {
     next(error);
   }

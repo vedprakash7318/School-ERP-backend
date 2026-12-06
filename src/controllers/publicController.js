@@ -9,6 +9,7 @@ import {
   SubscriptionPlan,
   User,
   Enquiry,
+  PlatformConfig,
 } from '../models/index.js';
 
 // Get public school branding & config by slug (for :slug/login, :slug/admission, :slug/join-staff)
@@ -294,14 +295,15 @@ export const getPublicPlans = async (req, res, next) => {
   }
 };
 
-// Sales Website: Dynamic Landing Data (Live Plans + Trial Offer + Platform Stats)
+// Sales Website: Dynamic Landing Data (Live Plans + Trial Offer + Platform Stats + App Download Settings)
 export const getPublicLandingData = async (req, res, next) => {
   try {
-    const [plans, activeSchools, totalStudents, totalStaff] = await Promise.all([
+    const [plans, activeSchools, totalStudents, totalStaff, config] = await Promise.all([
       SubscriptionPlan.find({ isActive: true }).sort({ price: 1, durationDays: 1 }).lean(),
       School.countDocuments({ status: 'ACTIVE' }),
       Student.countDocuments({ status: 'ACTIVE' }),
       User.countDocuments({ role: { $in: ['TEACHER', 'STAFF', 'PRINCIPAL'] }, status: 'ACTIVE' }),
+      PlatformConfig.findOne({ key: 'global' }).lean(),
     ]);
 
     const formattedPlans = plans.map((p) => ({ ...p, id: p._id.toString() }));
@@ -316,6 +318,11 @@ export const getPublicLandingData = async (req, res, next) => {
         trialPlan,
         plans: paidPlans,
         allPlans: formattedPlans,
+        appConfig: {
+          appDownloadUrl: config?.appDownloadUrl || '',
+          schoolAppUrl: config?.schoolAppUrl || '',
+          allowWebRedirect: Boolean(config?.allowWebRedirect),
+        },
         stats: {
           activeSchools,
           totalStudents,

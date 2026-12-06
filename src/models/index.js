@@ -16,6 +16,7 @@ import Designation from './Designation.js';
 import StaffAttendance from './StaffAttendance.js';
 import AttendanceCalendarDay from './AttendanceCalendarDay.js';
 import Enquiry from './Enquiry.js';
+import PlatformConfig from './PlatformConfig.js';
 
 export {
   User,
@@ -36,4 +37,5 @@ export {
   StaffAttendance,
   AttendanceCalendarDay,
   Enquiry,
+  PlatformConfig,
 };
