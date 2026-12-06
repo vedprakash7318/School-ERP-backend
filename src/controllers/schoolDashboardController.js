@@ -29,6 +29,8 @@ export const getSchoolDashboardStats = async (req, res, next) => {
       activeSession,
       activeSubscription,
       todayPayments,
+      recentStudentsDocs,
+      classesDocs,
     ] = await Promise.all([
       Student.countDocuments({ school: schoolId, status: 'ACTIVE' }),
       Student.countDocuments({ school: schoolId, status: 'PENDING' }),
@@ -36,14 +38,26 @@ export const getSchoolDashboardStats = async (req, res, next) => {
       StaffApplication.countDocuments({ school: schoolId, status: 'PENDING' }),
       ClassRoom.countDocuments({ school: schoolId }),
       Subject.countDocuments({ school: schoolId }),
-      AcademicSession.findOne({ school: schoolId, isActive: true }),
+      AcademicSession.findOne({ school: schoolId, isActive: true }).lean(),
       SchoolSubscription.findOne({ school: schoolId })
         .sort({ createdAt: -1 })
-        .populate('plan'),
+        .populate('plan')
+        .lean(),
       FeePayment.find({
         school: schoolId,
         paymentDate: { $gte: startOfToday },
-      }),
+      })
+        .select('amountPaid')
+        .lean(),
+      Student.find({ school: schoolId })
+        .sort({ createdAt: -1 })
+        .limit(5)
+        .populate('classRoom', 'name section')
+        .lean(),
+      ClassRoom.find({ school: schoolId })
+        .populate('classTeacher', 'name')
+        .limit(6)
+        .lean(),
     ]);
 
     let subData = null;
@@ -53,7 +67,7 @@ export const getSchoolDashboardStats = async (req, res, next) => {
         activeSubscription.status === 'EXPIRED' ||
         new Date(activeSubscription.endDate) < new Date();
       subData = {
-        ...activeSubscription.toObject(),
+        ...activeSubscription,
         isExpired,
         status: isExpired ? 'EXPIRED' : activeSubscription.status,
       };
@@ -65,28 +79,26 @@ export const getSchoolDashboardStats = async (req, res, next) => {
 
     const todayFeeCollection = todayPayments.reduce((sum, p) => sum + (p.amountPaid || 0), 0);
 
-    // Recent 5 students added
-    const recentStudents = await Student.find({ school: schoolId })
-      .sort({ createdAt: -1 })
-      .limit(5)
-      .populate('classRoom');
+    const recentStudents = recentStudentsDocs.map((s) => ({
+      ...s,
+      id: s._id.toString(),
+    }));
 
-    // Class distribution with student count
-    const classesDocs = await ClassRoom.find({ school: schoolId })
-      .populate('classTeacher', 'name')
-      .limit(6)
-      .lean();
+    // Single aggregate for class student counts instead of N+1 queries
+    const classIds = classesDocs.map((cls) => cls._id);
+    const classCountsAgg = classIds.length
+      ? await Student.aggregate([
+          { $match: { classRoom: { $in: classIds } } },
+          { $group: { _id: '$classRoom', count: { $sum: 1 } } },
+        ])
+      : [];
+    const countMap = new Map(classCountsAgg.map((row) => [row._id.toString(), row.count]));
 
-    const classes = await Promise.all(
-      classesDocs.map(async (cls) => {
-        const studentCount = await Student.countDocuments({ classRoom: cls._id });
-        return {
-          ...cls,
-          id: cls._id.toString(),
-          _count: { students: studentCount },
-        };
-      })
-    );
+    const classes = classesDocs.map((cls) => ({
+      ...cls,
+      id: cls._id.toString(),
+      _count: { students: countMap.get(cls._id.toString()) || 0 },
+    }));
 
     res.status(200).json({
       success: true,
