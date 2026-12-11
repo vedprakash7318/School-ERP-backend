@@ -89,7 +89,7 @@ export const getClasses = async (req, res, next) => {
 export const createClass = async (req, res, next) => {
   try {
     const schoolId = getSchoolId(req);
-    const { name, section, capacity, roomNumber } = req.body;
+    const { name, section, capacity, roomNumber, classTeacherId } = req.body;
 
     if (!name || !section) {
       return res.status(400).json({
@@ -117,12 +117,19 @@ export const createClass = async (req, res, next) => {
       section: section.trim().toUpperCase(),
       capacity: capacity ? parseInt(capacity) : 40,
       roomNumber: roomNumber ? roomNumber.trim() : '',
+      classTeacher:
+        classTeacherId && mongoose.Types.ObjectId.isValid(classTeacherId) ? classTeacherId : null,
     });
+
+    const populatedClass = await ClassRoom.findById(newClass._id).populate(
+      'classTeacher',
+      'name email phone designation'
+    );
 
     res.status(201).json({
       success: true,
       message: 'Class created successfully',
-      data: newClass,
+      data: populatedClass || newClass,
     });
   } catch (error) {
     next(error);
