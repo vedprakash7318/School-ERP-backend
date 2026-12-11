@@ -63,6 +63,7 @@ userSchema.virtual('schoolId').get(function () {
 });
 
 userSchema.index({ school: 1, role: 1 });
+userSchema.index({ school: 1, role: 1, status: 1 });
 userSchema.index({ school: 1, status: 1 });
 
 const User = mongoose.model('User', userSchema);

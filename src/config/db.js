@@ -5,6 +5,10 @@ const connectDB = async () => {
   try {
     const conn = await mongoose.connect(uri, {
       autoIndex: true, // Build indexes automatically
+      maxPoolSize: 20,
+      minPoolSize: 2,
+      serverSelectionTimeoutMS: 8000,
+      socketTimeoutMS: 30000,
     });
     console.log(` MongoDB Connected Successfully: ${conn.connection.host} / DB: ${conn.connection.name}`);
     return conn;

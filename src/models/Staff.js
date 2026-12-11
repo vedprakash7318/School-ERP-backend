@@ -54,6 +54,7 @@ const staffSchema = new mongoose.Schema(
 
 staffSchema.index({ school: 1, employeeCode: 1 }, { unique: true, sparse: true });
 staffSchema.index({ school: 1, status: 1 });
+staffSchema.index({ school: 1, status: 1, createdAt: -1 });
 staffSchema.index({ school: 1, email: 1 });
 staffSchema.index({ school: 1, registeredDeviceId: 1 });
 staffSchema.index({ school: 1, createdAt: -1 });

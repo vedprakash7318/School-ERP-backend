@@ -36,15 +36,17 @@ export const getFeeStructures = async (req, res, next) => {
   try {
     const schoolId = getSchoolId(req);
 
-    const activeSession = await AcademicSession.findOne({ school: schoolId, isActive: true });
-
-    const structures = await FeeStructure.find({ school: schoolId })
-      .populate('academicSession', 'name isActive')
-      .sort({ className: 1 });
+    const [activeSession, structures] = await Promise.all([
+      AcademicSession.findOne({ school: schoolId, isActive: true }).lean(),
+      FeeStructure.find({ school: schoolId })
+        .populate('academicSession', 'name isActive')
+        .sort({ className: 1 })
+        .lean(),
+    ]);
 
     res.status(200).json({
       success: true,
-      data: structures,
+      data: structures.map((s) => ({ ...s, id: s._id.toString() })),
       activeSession,
     });
   } catch (error) {
@@ -278,7 +280,9 @@ export const getFeeReceipts = async (req, res, next) => {
           { lastName: regex },
           { admissionNo: regex },
         ],
-      }).select('_id');
+      })
+        .select('_id')
+        .lean();
 
       const studentIds = matchingStudents.map((s) => s._id);
 

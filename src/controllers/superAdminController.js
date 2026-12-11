@@ -45,69 +45,103 @@ export const getAllSchools = async (req, res, next) => {
       ];
     }
 
-    const total = await School.countDocuments(query);
-    const schools = await School.find(query)
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .lean();
+    const [total, schools] = await Promise.all([
+      School.countDocuments(query),
+      School.find(query)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+    ]);
 
-    // Populate related metrics for each school
-    const schoolsWithDetails = await Promise.all(
-      schools.map(async (school) => {
-        const [users, subscription, activeSession, studentCount, staffCount, classCount] =
-          await Promise.all([
-            User.find({
-              school: school._id,
-              role: { $in: ['PRINCIPAL', 'SCHOOL_ADMIN'] },
-            })
-              .select('id name email phone status role')
-              .lean(),
-            SchoolSubscription.findOne({ school: school._id })
-              .sort({ createdAt: -1 })
-              .populate('plan')
-              .lean(),
-            AcademicSession.findOne({ school: school._id, isActive: true }).lean(),
-            Student.countDocuments({ school: school._id }),
-            Staff.countDocuments({ school: school._id }),
-            ClassRoom.countDocuments({ school: school._id }),
-          ]);
+    const schoolIds = schools.map((s) => s._id);
+    const [usersDocs, subDocs, activeSessionDocs, studentAgg, staffAgg, classAgg] = schoolIds.length
+      ? await Promise.all([
+          User.find({
+            school: { $in: schoolIds },
+            role: { $in: ['PRINCIPAL', 'SCHOOL_ADMIN'] },
+          })
+            .select('id school name email phone status role')
+            .lean(),
+          SchoolSubscription.find({ school: { $in: schoolIds } })
+            .sort({ createdAt: -1 })
+            .populate('plan')
+            .lean(),
+          AcademicSession.find({ school: { $in: schoolIds }, isActive: true }).lean(),
+          Student.aggregate([
+            { $match: { school: { $in: schoolIds } } },
+            { $group: { _id: '$school', count: { $sum: 1 } } },
+          ]),
+          Staff.aggregate([
+            { $match: { school: { $in: schoolIds } } },
+            { $group: { _id: '$school', count: { $sum: 1 } } },
+          ]),
+          ClassRoom.aggregate([
+            { $match: { school: { $in: schoolIds } } },
+            { $group: { _id: '$school', count: { $sum: 1 } } },
+          ]),
+        ])
+      : [[], [], [], [], [], []];
 
-        let subObj = null;
-        let isSubscriptionActive = false;
-        let subscriptionStatus = 'NO_PLAN';
-
-        if (subscription) {
-          const isExpired = new Date(subscription.endDate) < new Date();
-          isSubscriptionActive = !isExpired && subscription.status !== 'CANCELLED';
-          subscriptionStatus = isExpired ? 'EXPIRED' : subscription.status;
-          subObj = {
-            ...subscription,
-            id: subscription._id.toString(),
-            isExpired,
-            status: subscriptionStatus,
-          };
-          if (isExpired && subscription.status === 'ACTIVE') {
-            SchoolSubscription.updateOne({ _id: subscription._id }, { status: 'EXPIRED' }).exec();
-          }
-        }
-
-        return {
-          ...school,
-          id: school._id.toString(),
-          users: users.map((u) => ({ ...u, id: u._id.toString() })),
-          subscriptions: subObj ? [subObj] : [],
-          isSubscriptionActive,
-          subscriptionStatus,
-          sessions: activeSession ? [{ ...activeSession, id: activeSession._id.toString() }] : [],
-          _count: {
-            students: studentCount,
-            staffMembers: staffCount,
-            classes: classCount,
-          },
-        };
-      })
+    const usersBySchool = new Map();
+    for (const u of usersDocs) {
+      const sid = u.school ? u.school.toString() : '';
+      if (!usersBySchool.has(sid)) usersBySchool.set(sid, []);
+      usersBySchool.get(sid).push({ ...u, id: u._id.toString() });
+    }
+    const latestSubBySchool = new Map();
+    for (const sub of subDocs) {
+      const sid = sub.school ? sub.school.toString() : '';
+      if (!latestSubBySchool.has(sid)) latestSubBySchool.set(sid, sub);
+    }
+    const sessionBySchool = new Map(
+      activeSessionDocs.map((s) => [s.school.toString(), { ...s, id: s._id.toString() }])
     );
+    const stuCountMap = new Map(studentAgg.map((r) => [r._id.toString(), r.count]));
+    const staffCountMap = new Map(staffAgg.map((r) => [r._id.toString(), r.count]));
+    const classCountMap = new Map(classAgg.map((r) => [r._id.toString(), r.count]));
+
+    const now = new Date();
+    const schoolsWithDetails = schools.map((school) => {
+      const sid = school._id.toString();
+      const subscription = latestSubBySchool.get(sid) || null;
+
+      let subObj = null;
+      let isSubscriptionActive = false;
+      let subscriptionStatus = 'NO_PLAN';
+
+      if (subscription) {
+        const isExpired = new Date(subscription.endDate) < now;
+        isSubscriptionActive = !isExpired && subscription.status !== 'CANCELLED';
+        subscriptionStatus = isExpired ? 'EXPIRED' : subscription.status;
+        subObj = {
+          ...subscription,
+          id: subscription._id.toString(),
+          isExpired,
+          status: subscriptionStatus,
+        };
+        if (isExpired && subscription.status === 'ACTIVE') {
+          SchoolSubscription.updateOne({ _id: subscription._id }, { status: 'EXPIRED' }).exec();
+        }
+      }
+
+      const activeSession = sessionBySchool.get(sid);
+
+      return {
+        ...school,
+        id: sid,
+        users: usersBySchool.get(sid) || [],
+        subscriptions: subObj ? [subObj] : [],
+        isSubscriptionActive,
+        subscriptionStatus,
+        sessions: activeSession ? [activeSession] : [],
+        _count: {
+          students: stuCountMap.get(sid) || 0,
+          staffMembers: staffCountMap.get(sid) || 0,
+          classes: classCountMap.get(sid) || 0,
+        },
+      };
+    });
 
     res.status(200).json({
       success: true,

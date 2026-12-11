@@ -61,6 +61,7 @@ const feeStructureSchema = new mongoose.Schema(
 );
 
 feeStructureSchema.index({ school: 1, academicSession: 1, className: 1 }, { unique: true });
+feeStructureSchema.index({ school: 1, className: 1 });
 
 const FeeStructure = mongoose.model('FeeStructure', feeStructureSchema);
 export default FeeStructure;

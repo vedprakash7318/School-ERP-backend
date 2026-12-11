@@ -62,12 +62,22 @@ export const getStudents = async (req, res, next) => {
       ];
     }
 
+    const isCompact = req.query.compact === '1';
+
+    let studentsQuery = Student.find(query)
+      .sort({ classRoom: 1, rollNo: 1 })
+      .skip(skip)
+      .limit(limit);
+
+    if (isCompact) {
+      studentsQuery = studentsQuery.select(
+        'firstName lastName parentName rollNo admissionNo classRoom academicSession status isPromoted'
+      );
+    }
+
     const [total, rawStudents] = await Promise.all([
       Student.countDocuments(query),
-      Student.find(query)
-        .sort({ classRoom: 1, rollNo: 1 })
-        .skip(skip)
-        .limit(limit)
+      studentsQuery
         .populate('classRoom', 'name section')
         .populate('academicSession', 'name')
         .lean(),
@@ -104,23 +114,24 @@ export const getAdmissionMeta = async (req, res, next) => {
     const schoolId = getSchoolId(req);
     const { classId } = req.query;
 
-    const [school, activeSession, classes] = await Promise.all([
-      School.findById(schoolId).select('name code admissionPrefix'),
-      AcademicSession.findOne({ school: schoolId, isActive: true }),
+    const [school, activeSession, classes, allStudentsInSchool] = await Promise.all([
+      School.findById(schoolId).select('name code admissionPrefix').lean(),
+      AcademicSession.findOne({ school: schoolId, isActive: true }).lean(),
       ClassRoom.find({ school: schoolId })
         .sort({ name: 1, section: 1 })
         .populate('classTeacher', 'name email phone designation')
+        .lean(),
+      Student.find({
+        school: schoolId,
+        status: { $ne: 'DELETED' },
+      })
+        .select('admissionNo')
         .lean(),
     ]);
 
     // Next sequential admission number (Format: ADM-YYYY-001, count-based)
     const year = new Date().getFullYear();
     const prefix = school?.admissionPrefix || 'ADM';
-
-    const allStudentsInSchool = await Student.find({
-      school: schoolId,
-      status: { $ne: 'DELETED' },
-    }).select('admissionNo');
 
     let maxAdmSeq = 0;
     for (const s of allStudentsInSchool) {
@@ -143,14 +154,24 @@ export const getAdmissionMeta = async (req, res, next) => {
     if (classId) {
       selectedClassInfo = classes.find((c) => c._id.toString() === classId.toString());
 
-      // Count actual active students in this specific class
-      const studentsInClass = await Student.find({
-        school: schoolId,
-        classRoom: classId,
-        status: { $ne: 'DELETED' },
-      }).select('rollNo');
+      const [studentsInClass, matchedFeeStruct] = await Promise.all([
+        Student.find({
+          school: schoolId,
+          classRoom: classId,
+          status: { $ne: 'DELETED' },
+        })
+          .select('rollNo')
+          .lean(),
+        selectedClassInfo
+          ? FeeStructure.findOne({
+              school: schoolId,
+              className: selectedClassInfo.name,
+            }).lean()
+          : Promise.resolve(null),
+      ]);
 
       classStudentCount = studentsInClass.length;
+      classFeeStructure = matchedFeeStruct;
 
       // Find max numeric rollNo to prevent any collision
       let maxRoll = 0;
@@ -158,16 +179,7 @@ export const getAdmissionMeta = async (req, res, next) => {
         const num = parseInt(s.rollNo, 10);
         if (!isNaN(num) && num > maxRoll) maxRoll = num;
       }
-      // If 10 students, next is 11
       nextRollNo = String(Math.max(classStudentCount, maxRoll) + 1);
-
-      // Find fee structure for this class name
-      if (selectedClassInfo) {
-        classFeeStructure = await FeeStructure.findOne({
-          school: schoolId,
-          className: selectedClassInfo.name,
-        }).lean();
-      }
     }
 
     res.status(200).json({

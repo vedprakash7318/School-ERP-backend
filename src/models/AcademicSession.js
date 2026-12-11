@@ -33,6 +33,8 @@ const academicSessionSchema = new mongoose.Schema(
 );
 
 academicSessionSchema.index({ school: 1, name: 1 }, { unique: true });
+academicSessionSchema.index({ school: 1, isActive: 1 });
+academicSessionSchema.index({ school: 1, startDate: -1 });
 
 const AcademicSession = mongoose.model('AcademicSession', academicSessionSchema);
 export default AcademicSession;

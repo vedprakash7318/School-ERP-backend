@@ -10,23 +10,34 @@ export const getSessions = async (req, res, next) => {
       .sort({ startDate: -1 })
       .lean();
 
-    const sessions = await Promise.all(
-      sessionsDocs.map(async (sess) => {
-        const [studentCount, paymentCount] = await Promise.all([
-          Student.countDocuments({ academicSession: sess._id }),
-          FeePayment.countDocuments({ academicSession: sess._id }),
-        ]);
+    const sessionIds = sessionsDocs.map((s) => s._id);
+    const [studentCountsAgg, paymentCountsAgg] = sessionIds.length
+      ? await Promise.all([
+          Student.aggregate([
+            { $match: { academicSession: { $in: sessionIds } } },
+            { $group: { _id: '$academicSession', count: { $sum: 1 } } },
+          ]),
+          FeePayment.aggregate([
+            { $match: { academicSession: { $in: sessionIds } } },
+            { $group: { _id: '$academicSession', count: { $sum: 1 } } },
+          ]),
+        ])
+      : [[], []];
 
-        return {
-          ...sess,
-          id: sess._id.toString(),
-          _count: {
-            students: studentCount,
-            feePayments: paymentCount,
-          },
-        };
-      })
-    );
+    const stuMap = new Map(studentCountsAgg.map((r) => [r._id.toString(), r.count]));
+    const payMap = new Map(paymentCountsAgg.map((r) => [r._id.toString(), r.count]));
+
+    const sessions = sessionsDocs.map((sess) => {
+      const sid = sess._id.toString();
+      return {
+        ...sess,
+        id: sid,
+        _count: {
+          students: stuMap.get(sid) || 0,
+          feePayments: payMap.get(sid) || 0,
+        },
+      };
+    });
 
     res.status(200).json({ success: true, data: sessions });
   } catch (error) {

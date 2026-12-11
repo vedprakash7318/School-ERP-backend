@@ -20,28 +20,39 @@ export const getSubjects = async (req, res, next) => {
       query.$or = [{ name: regex }, { code: regex }];
     }
 
-    const total = await Subject.countDocuments(query);
-    const subjectsDocs = await Subject.find(query)
-      .sort({ name: 1 })
-      .skip(skip)
-      .limit(limit)
-      .lean();
+    const [total, subjectsDocs] = await Promise.all([
+      Subject.countDocuments(query),
+      Subject.find(query)
+        .sort({ name: 1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+    ]);
 
-    const subjects = await Promise.all(
-      subjectsDocs.map(async (subj) => {
-        const assignments = await SubjectAssignment.find({ subject: subj._id })
+    const subjectIds = subjectsDocs.map((s) => s._id);
+    const allAssignments = subjectIds.length
+      ? await SubjectAssignment.find({ subject: { $in: subjectIds } })
           .populate('classRoom', 'name section')
           .populate('staff', 'name email phone designation')
-          .lean();
+          .lean()
+      : [];
 
-        return {
-          ...subj,
-          id: subj._id.toString(),
-          assignments: assignments.map((a) => ({ ...a, id: a._id.toString() })),
-          _count: { assignments: assignments.length },
-        };
-      })
-    );
+    const assignmentsBySubject = new Map();
+    for (const a of allAssignments) {
+      const sid = a.subject ? a.subject.toString() : '';
+      if (!assignmentsBySubject.has(sid)) assignmentsBySubject.set(sid, []);
+      assignmentsBySubject.get(sid).push({ ...a, id: a._id.toString() });
+    }
+
+    const subjects = subjectsDocs.map((subj) => {
+      const assignments = assignmentsBySubject.get(subj._id.toString()) || [];
+      return {
+        ...subj,
+        id: subj._id.toString(),
+        assignments,
+        _count: { assignments: assignments.length },
+      };
+    });
 
     res.status(200).json({
       success: true,

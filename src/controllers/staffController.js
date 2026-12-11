@@ -44,7 +44,6 @@ const ensurePrincipalInStaff = async (schoolId) => {
 export const getStaffList = async (req, res, next) => {
   try {
     const schoolId = getSchoolId(req);
-    await ensurePrincipalInStaff(schoolId);
     const page = parseInt(req.query.page) || 1;
     const limit = parseInt(req.query.limit) || 10;
     const search = req.query.search ? req.query.search.trim() : '';
@@ -57,8 +56,30 @@ export const getStaffList = async (req, res, next) => {
       role: 'PRINCIPAL',
       status: { $ne: 'BLOCKED' },
     })
-      .select('email')
+      .select('name email phone status createdAt')
       .lean();
+
+    // Ensure Principal exists in Staff collection only if missing (non-blocking check on single query)
+    for (const p of principalUsers) {
+      const cleanEmail = (p.email || '').toLowerCase().trim();
+      const exists = cleanEmail
+        ? await Staff.exists({ school: schoolId, email: cleanEmail })
+        : false;
+      if (!exists) {
+        await Staff.create({
+          school: schoolId,
+          employeeCode: 'PRINCIPAL',
+          name: p.name,
+          email: cleanEmail || undefined,
+          phone: p.phone?.trim() || 'N/A',
+          designation: 'Principal',
+          department: 'Administration',
+          joiningDate: p.createdAt || new Date(),
+          status: p.status === 'ACTIVE' ? 'ACTIVE' : 'INACTIVE',
+        }).catch(() => {});
+      }
+    }
+
     const principalEmails = new Set(
       principalUsers.map((p) => (p.email || '').toLowerCase().trim()).filter(Boolean)
     );

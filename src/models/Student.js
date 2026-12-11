@@ -86,9 +86,12 @@ const studentSchema = new mongoose.Schema(
 studentSchema.index({ school: 1, admissionNo: 1 }, { unique: true });
 studentSchema.index({ school: 1, classRoom: 1, rollNo: 1 }, { unique: true });
 studentSchema.index({ school: 1, status: 1, classRoom: 1 });
+studentSchema.index({ school: 1, status: 1, classRoom: 1, rollNo: 1 });
 studentSchema.index({ school: 1, status: 1, createdAt: -1 });
 studentSchema.index({ school: 1, academicSession: 1 });
 studentSchema.index({ school: 1, createdAt: -1 });
+studentSchema.index({ academicSession: 1 });
+studentSchema.index({ classRoom: 1, status: 1 });
 
 const Student = mongoose.model('Student', studentSchema);
 export default Student;

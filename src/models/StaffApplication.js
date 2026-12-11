@@ -60,6 +60,7 @@ const staffApplicationSchema = new mongoose.Schema(
 
 staffApplicationSchema.index({ school: 1, email: 1 });
 staffApplicationSchema.index({ school: 1, status: 1 });
+staffApplicationSchema.index({ school: 1, status: 1, createdAt: -1 });
 
 const StaffApplication = mongoose.model('StaffApplication', staffApplicationSchema);
 export default StaffApplication;

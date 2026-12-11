@@ -11,34 +11,52 @@ export const authenticate = async (req, res, next) => {
     const token = authHeader.split(' ')[1];
     const decoded = jwt.verify(token, process.env.JWT_SECRET || 'super_secret_school_erp_jwt_key_2026_!@#');
 
-    const user = await User.findById(decoded.id).populate('school');
+    const userDoc = await User.findById(decoded.id)
+      .select('-password')
+      .populate('school', 'name slug code status admissionPrefix chargeAdmissionFeeOnPromotion')
+      .lean();
 
-    if (!user) {
+    if (!userDoc) {
       return res.status(401).json({ success: false, message: 'User not found or token invalid.' });
     }
 
-    if (user.status === 'BLOCKED') {
+    if (userDoc.status === 'BLOCKED') {
       return res.status(403).json({ success: false, message: 'Your account has been blocked. Please contact Super Admin.' });
     }
+
+    const user = {
+      ...userDoc,
+      id: userDoc._id.toString(),
+      schoolId: userDoc.school?._id
+        ? userDoc.school._id.toString()
+        : userDoc.school
+        ? userDoc.school.toString()
+        : null,
+    };
 
     // If user belongs to a school, check school status and active subscription
     if (user.school) {
       if (user.school.status === 'BLOCKED') {
         return res.status(403).json({ success: false, message: 'Your school account is blocked. Contact support.' });
       }
+      if (user.school._id) {
+        user.school.id = user.school._id.toString();
+      }
 
       const latestSub = await SchoolSubscription.findOne({
         school: user.school._id || user.school,
       })
         .sort({ createdAt: -1 })
-        .populate('plan');
+        .populate('plan', 'name billingCycle durationDays price')
+        .lean();
 
       const isExpired = latestSub
         ? latestSub.status === 'EXPIRED' || new Date(latestSub.endDate) < new Date()
         : true;
       req.subscription = latestSub
         ? {
-            ...latestSub.toObject(),
+            ...latestSub,
+            id: latestSub._id.toString(),
             isExpired,
             status: isExpired ? 'EXPIRED' : latestSub.status,
           }
