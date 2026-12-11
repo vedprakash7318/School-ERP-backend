@@ -257,6 +257,51 @@ export const resolvePaymentClassMeta = (payment, student) => {
 };
 
 /**
+ * Return immutable string fields for a receipt (stored snapshot strings first,
+ * with read-only fallback for legacy receipts created before snapshotting).
+ */
+export const buildReceiptSnapshotStrings = (payment, student = null, school = null) => {
+  const { paymentClassName } = resolvePaymentClassMeta(payment, student);
+  const pTime = payment?.paymentDate ? new Date(payment.paymentDate).getTime() : 0;
+
+  let resolvedRollNo = (payment?.rollNo || '').trim();
+  if (!resolvedRollNo && Array.isArray(student?.promotionHistory) && student.promotionHistory.length > 0 && pTime) {
+    const sorted = [...student.promotionHistory].sort(
+      (a, b) => new Date(a.promotedAt).getTime() - new Date(b.promotedAt).getTime()
+    );
+    const step = sorted.find((h) => pTime < new Date(h.promotedAt).getTime());
+    if (step?.fromRollNo) resolvedRollNo = step.fromRollNo;
+  }
+  if (!resolvedRollNo) resolvedRollNo = student?.rollNo || '';
+
+  const fallbackStudentName = student
+    ? `${student.firstName || ''} ${student.lastName || ''}`.trim()
+    : '';
+
+  return {
+    studentName: (payment?.studentName || '').trim() || fallbackStudentName || 'N/A',
+    admissionNo: (payment?.admissionNo || '').trim() || student?.admissionNo || 'N/A',
+    rollNo: resolvedRollNo || 'N/A',
+    parentName: (payment?.parentName || '').trim() || student?.parentName || '',
+    className: (payment?.className || '').trim() || paymentClassName || 'N/A',
+    sessionName:
+      (payment?.sessionName || '').trim() ||
+      payment?.academicSession?.name ||
+      student?.academicSession?.name ||
+      '',
+    schoolSnapshot: {
+      name: (payment?.schoolName || '').trim() || school?.name || 'School ERP',
+      code: (payment?.schoolCode || '').trim() || school?.code || 'DPS',
+      city: (payment?.schoolCity || '').trim() || school?.city || '',
+      address: (payment?.schoolAddress || '').trim() || school?.address || '',
+      phone: (payment?.schoolPhone || '').trim() || school?.phone || '',
+      email: (payment?.schoolEmail || '').trim() || school?.email || '',
+      logo: payment?.schoolLogo || school?.logo || '',
+    },
+  };
+};
+
+/**
  * Compute fee summary for a previous class before/at promotion time so we clearly
  * show whether previous class dues were cleared ("No Due") or had remaining dues.
  */

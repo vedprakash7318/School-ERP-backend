@@ -13,6 +13,7 @@ import {
   formatClassLabel,
   resolvePaymentClassMeta,
   buildPreviousClassFeeSummary,
+  buildReceiptSnapshotStrings,
 } from '../utils/feeLedger.js';
 
 // Helper to convert number to words for printable fee receipts
@@ -187,9 +188,14 @@ export const collectFee = async (req, res, next) => {
       });
     }
 
-    const [student, school] = await Promise.all([
-      Student.findOne({ _id: studentId, school: schoolId }).populate('classRoom'),
+    const [student, school, requestedSession] = await Promise.all([
+      Student.findOne({ _id: studentId, school: schoolId })
+        .populate('classRoom')
+        .populate('academicSession', 'name'),
       School.findById(schoolId),
+      academicSessionId && mongoose.Types.ObjectId.isValid(academicSessionId)
+        ? AcademicSession.findById(academicSessionId).select('name').lean()
+        : Promise.resolve(null),
     ]);
 
     if (!student) {
@@ -217,15 +223,28 @@ export const collectFee = async (req, res, next) => {
     const receiptNo = `${school.admissionPrefix || 'DPS'}-REC-${year}-${String(count + 1).padStart(4, '0')}`;
 
     const snapshotClassLabel = formatClassLabel(student.classRoom);
+    const snapshotStudentName = `${student.firstName || ''} ${student.lastName || ''}`.trim();
+    const snapshotSessionName = requestedSession?.name || student.academicSession?.name || '';
 
     const payment = await FeePayment.create({
       school: schoolId,
       student: studentId,
       classRoom: student.classRoom?._id || student.classRoom || null,
-      className: snapshotClassLabel,
+      studentName: snapshotStudentName,
+      admissionNo: student.admissionNo || '',
       rollNo: student.rollNo || '',
+      parentName: student.parentName || '',
+      className: snapshotClassLabel,
+      sessionName: snapshotSessionName,
+      schoolName: school.name || '',
+      schoolCode: school.code || '',
+      schoolCity: school.city || '',
+      schoolAddress: school.address || '',
+      schoolPhone: school.phone || '',
+      schoolEmail: school.email || '',
+      schoolLogo: school.logo || '',
       isPromotedAtPayment: Boolean(student.isPromoted),
-      academicSession: academicSessionId || student.academicSession,
+      academicSession: academicSessionId || student.academicSession?._id || student.academicSession,
       receiptNo,
       amountPaid: parseFloat(amountPaid),
       paymentMode: paymentMode || 'CASH',
@@ -251,18 +270,16 @@ export const collectFee = async (req, res, next) => {
       .populate('academicSession', 'name');
 
     const paymentData = populatedPayment.toObject();
-    const classMeta = resolvePaymentClassMeta(paymentData, paymentData.student);
-    paymentData.paymentClassName = classMeta.paymentClassName;
-    paymentData.currentClassName = classMeta.currentClassName;
-    paymentData.wasPromotedAfterPayment = classMeta.wasPromotedAfterPayment;
+    const snap = buildReceiptSnapshotStrings(paymentData, paymentData.student, school);
+    paymentData.studentName = snap.studentName;
+    paymentData.admissionNo = snap.admissionNo;
+    paymentData.rollNo = snap.rollNo;
+    paymentData.parentName = snap.parentName;
+    paymentData.className = snap.className;
+    paymentData.paymentClassName = snap.className;
+    paymentData.sessionName = snap.sessionName;
     paymentData.amountInWords = numberToWords(paymentData.amountPaid);
-    paymentData.school = {
-      name: school.name,
-      logo: school.logo,
-      address: school.address,
-      phone: school.phone,
-      email: school.email,
-    };
+    paymentData.school = snap.schoolSnapshot;
 
     res.status(201).json({
       success: true,
@@ -306,6 +323,9 @@ export const getFeeReceipts = async (req, res, next) => {
       query.$or = [
         { receiptNo: regex },
         { transactionRef: regex },
+        { studentName: regex },
+        { admissionNo: regex },
+        { className: regex },
         { student: { $in: studentIds } },
       ];
     }
@@ -318,7 +338,7 @@ export const getFeeReceipts = async (req, res, next) => {
         .limit(limit)
         .populate({
           path: 'student',
-          select: 'firstName lastName admissionNo rollNo isPromoted promotedFromClass promotedAt promotionHistory',
+          select: 'firstName lastName parentName admissionNo rollNo isPromoted promotedFromClass promotedAt promotionHistory',
           populate: { path: 'classRoom', select: 'name section' },
         })
         .populate('classRoom', 'name section')
@@ -327,13 +347,17 @@ export const getFeeReceipts = async (req, res, next) => {
     ]);
 
     const dataWithWords = payments.map((p) => {
-      const classMeta = resolvePaymentClassMeta(p, p.student);
+      const snap = buildReceiptSnapshotStrings(p, p.student);
       return {
         ...p,
         id: p._id.toString(),
-        paymentClassName: classMeta.paymentClassName,
-        currentClassName: classMeta.currentClassName,
-        wasPromotedAfterPayment: classMeta.wasPromotedAfterPayment,
+        studentName: snap.studentName,
+        admissionNo: snap.admissionNo,
+        rollNo: snap.rollNo,
+        parentName: snap.parentName,
+        className: snap.className,
+        paymentClassName: snap.className,
+        sessionName: snap.sessionName,
         amountInWords: numberToWords(p.amountPaid),
       };
     });
@@ -380,46 +404,16 @@ export const getReceiptDetails = async (req, res, next) => {
     }
 
     const receipt = payment.toObject();
-    const classMeta = resolvePaymentClassMeta(receipt, receipt.student);
-    receipt.paymentClassName = classMeta.paymentClassName;
-    receipt.currentClassName = classMeta.currentClassName;
-    receipt.wasPromotedAfterPayment = classMeta.wasPromotedAfterPayment;
-
-    // Attach previous-class clearance summary when viewing an old or promoted student's receipt
-    if (receipt.student?.isPromoted) {
-      const studentObj = receipt.student;
-      const latestHistory =
-        Array.isArray(studentObj.promotionHistory) && studentObj.promotionHistory.length > 0
-          ? studentObj.promotionHistory[studentObj.promotionHistory.length - 1]
-          : null;
-
-      if (latestHistory?.previousFeeSummary) {
-        receipt.previousClassFeeSummary = {
-          className: latestHistory.fromClassName || studentObj.promotedFromClass,
-          ...latestHistory.previousFeeSummary,
-        };
-      } else if (studentObj.promotedFromClass) {
-        const prevClassBaseName = studentObj.promotedFromClass.split(' - ')[0].trim();
-        const [allStudentPayments, prevStructure] = await Promise.all([
-          FeePayment.find({ school: schoolId, student: studentObj._id }).lean(),
-          FeeStructure.findOne({
-            school: schoolId,
-            className: prevClassBaseName,
-          }).lean(),
-        ]);
-        receipt.previousClassFeeSummary = buildPreviousClassFeeSummary({
-          student: studentObj,
-          fromClassName: studentObj.promotedFromClass,
-          beforeDate: studentObj.promotedAt,
-          payments: allStudentPayments,
-          feeStructure: prevStructure,
-          school,
-        });
-      }
-    }
-
+    const snap = buildReceiptSnapshotStrings(receipt, receipt.student, school);
+    receipt.studentName = snap.studentName;
+    receipt.admissionNo = snap.admissionNo;
+    receipt.rollNo = snap.rollNo;
+    receipt.parentName = snap.parentName;
+    receipt.className = snap.className;
+    receipt.paymentClassName = snap.className;
+    receipt.sessionName = snap.sessionName;
     receipt.amountInWords = numberToWords(receipt.amountPaid);
-    receipt.school = school;
+    receipt.school = snap.schoolSnapshot;
 
     res.status(200).json({ success: true, data: receipt });
   } catch (error) {
