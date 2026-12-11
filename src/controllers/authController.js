@@ -99,6 +99,7 @@ export const login = async (req, res, next) => {
               code: user.school.code,
               email: user.school.email,
               phone: user.school.phone,
+              logo: user.school.logo || '',
               status: user.school.status,
             }
           : null,
@@ -132,6 +133,7 @@ export const getMe = async (req, res, next) => {
               code: user.school.code,
               email: user.school.email,
               phone: user.school.phone,
+              logo: user.school.logo || '',
               status: user.school.status,
             }
           : null,
