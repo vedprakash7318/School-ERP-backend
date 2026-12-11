@@ -50,14 +50,13 @@ export const computeStudentFeeLedger = ({ student, feeStructure, payments = [], 
   const startYear = sessionStart.getFullYear();
   const startMonthIdx = sessionStart.getMonth();
 
-  // Admission/promotion month (use admissionDate or promotedAt if present, otherwise createdAt)
-  const rawAdmDate =
-    student?.admissionDate ||
-    (isPromoted && student?.promotedAt ? student.promotedAt : null) ||
-    student?.createdAt ||
-    new Date();
+  // Promoted students are charged for the full academic session starting from Session Start (e.g. April),
+  // regardless of which month the promotion was performed (even December).
+  const rawAdmDate = student?.admissionDate || student?.createdAt || new Date();
   const admDate = new Date(rawAdmDate);
-  const admMonthStart = new Date(admDate.getFullYear(), admDate.getMonth(), 1);
+  const admMonthStart = isPromoted
+    ? new Date(startYear, startMonthIdx, 1)
+    : new Date(admDate.getFullYear(), admDate.getMonth(), 1);
 
   const now = new Date();
   const currentMonthStart = new Date(now.getFullYear(), now.getMonth(), 1);

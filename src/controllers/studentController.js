@@ -720,7 +720,22 @@ export const getStudentById = async (req, res, next) => {
   }
 };
 
-// Promote Student to Next Class (e.g. LKG -> UKG) with optional Admission Fee policy
+const canUserPromoteForClass = (user, classDoc) => {
+  if (!user) return false;
+  if (['SUPER_ADMIN', 'SCHOOL_ADMIN', 'PRINCIPAL'].includes(user.role)) {
+    return true;
+  }
+  if (['STAFF', 'TEACHER'].includes(user.role) && classDoc?.classTeacher) {
+    const ctEmail = (classDoc.classTeacher.email || '').toLowerCase().trim();
+    const ctPhone = (classDoc.classTeacher.phone || '').trim();
+    const uEmail = (user.email || '').toLowerCase().trim();
+    const uPhone = (user.phone || '').trim();
+    return Boolean((ctEmail && uEmail && ctEmail === uEmail) || (ctPhone && uPhone && ctPhone === uPhone));
+  }
+  return false;
+};
+
+// Promote Student to Next Class (e.g. LKG -> UKG) - Allowed for School Owner, Principal, or Class Teacher
 export const promoteStudent = async (req, res, next) => {
   try {
     const schoolId = getSchoolId(req);
@@ -730,7 +745,6 @@ export const promoteStudent = async (req, res, next) => {
       targetSessionId,
       rollNo,
       promotionDate,
-      chargeAdmissionFeeOnPromotion,
     } = req.body;
 
     if (!id || !mongoose.Types.ObjectId.isValid(id)) {
@@ -741,13 +755,23 @@ export const promoteStudent = async (req, res, next) => {
     }
 
     const [student, targetClass, activeSession] = await Promise.all([
-      Student.findOne({ _id: id, school: schoolId }).populate('classRoom', 'name section'),
+      Student.findOne({ _id: id, school: schoolId }).populate({
+        path: 'classRoom',
+        select: 'name section classTeacher',
+        populate: { path: 'classTeacher', select: 'name email phone' },
+      }),
       ClassRoom.findOne({ _id: targetClassId, school: schoolId }).lean(),
       AcademicSession.findOne({ school: schoolId, isActive: true }).lean(),
     ]);
 
     if (!student) {
       return res.status(404).json({ success: false, message: 'Student not found' });
+    }
+    if (!canUserPromoteForClass(req.user, student.classRoom)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Only School Owner, Principal, or the Class Teacher can promote this student.',
+      });
     }
     if (!targetClass) {
       return res.status(404).json({ success: false, message: 'Target class not found' });
@@ -789,17 +813,12 @@ export const promoteStudent = async (req, res, next) => {
     student.lastClass = previousClassLabel;
     student.promotedFromClass = previousClassLabel;
     student.promotedAt = promoTimestamp;
-    student.admissionDate = promoTimestamp;
+    student.admissionDate = null; // Promoted students always compute monthly fee from session start (April)
     student.isPromoted = true;
     student.classRoom = targetClass._id;
     student.academicSession = resolvedSessionId;
     student.rollNo = finalRollNo;
-
-    if (chargeAdmissionFeeOnPromotion === null || chargeAdmissionFeeOnPromotion === '') {
-      student.chargeAdmissionFeeOnPromotion = null;
-    } else if (chargeAdmissionFeeOnPromotion !== undefined) {
-      student.chargeAdmissionFeeOnPromotion = Boolean(chargeAdmissionFeeOnPromotion);
-    }
+    student.chargeAdmissionFeeOnPromotion = null; // Strictly follow School Settings YES/NO
 
     await student.save();
 
@@ -815,6 +834,111 @@ export const promoteStudent = async (req, res, next) => {
         message: 'Roll Number already exists in the selected target class. Please provide a different Roll No.',
       });
     }
+    next(error);
+  }
+};
+
+// Bulk Promote Entire Class Students (e.g. all LKG students -> UKG)
+export const promoteClassStudents = async (req, res, next) => {
+  try {
+    const schoolId = getSchoolId(req);
+    const { classId } = req.params;
+    const { targetClassId, targetSessionId, studentIds } = req.body;
+
+    if (!classId || !mongoose.Types.ObjectId.isValid(classId)) {
+      return res.status(404).json({ success: false, message: 'Source class not found' });
+    }
+    if (!targetClassId || !mongoose.Types.ObjectId.isValid(targetClassId)) {
+      return res.status(400).json({ success: false, message: 'Target class is required.' });
+    }
+    if (String(classId) === String(targetClassId)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Source and target class cannot be the same.',
+      });
+    }
+
+    const [sourceClass, targetClass, activeSession] = await Promise.all([
+      ClassRoom.findOne({ _id: classId, school: schoolId })
+        .populate('classTeacher', 'name email phone')
+        .lean(),
+      ClassRoom.findOne({ _id: targetClassId, school: schoolId }).lean(),
+      AcademicSession.findOne({ school: schoolId, isActive: true }).lean(),
+    ]);
+
+    if (!sourceClass) {
+      return res.status(404).json({ success: false, message: 'Source class not found' });
+    }
+    if (!canUserPromoteForClass(req.user, sourceClass)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Only School Owner, Principal, or this class\'s Class Teacher can promote students.',
+      });
+    }
+    if (!targetClass) {
+      return res.status(404).json({ success: false, message: 'Target class not found' });
+    }
+
+    const studentFilter = {
+      school: schoolId,
+      classRoom: sourceClass._id,
+      status: 'ACTIVE',
+    };
+    if (Array.isArray(studentIds) && studentIds.length > 0) {
+      studentFilter._id = { $in: studentIds.filter((sid) => mongoose.Types.ObjectId.isValid(sid)) };
+    }
+
+    const studentsToPromote = await Student.find(studentFilter).sort({ rollNo: 1, createdAt: 1 });
+    if (studentsToPromote.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'No active students selected to promote in this class.',
+      });
+    }
+
+    const resolvedSessionId =
+      targetSessionId && mongoose.Types.ObjectId.isValid(targetSessionId)
+        ? targetSessionId
+        : activeSession?._id || null;
+
+    const existingInTarget = await Student.find({
+      school: schoolId,
+      classRoom: targetClass._id,
+      status: { $ne: 'DELETED' },
+    })
+      .select('rollNo')
+      .lean();
+    let maxRoll = 0;
+    for (const s of existingInTarget) {
+      const n = parseInt(s.rollNo, 10);
+      if (!isNaN(n) && n > maxRoll) maxRoll = n;
+    }
+
+    const previousClassLabel = `${sourceClass.name}${sourceClass.section ? ` - ${sourceClass.section}` : ''}`;
+    const promoTimestamp = new Date();
+    let nextRoll = maxRoll + 1;
+
+    await Promise.all(
+      studentsToPromote.map((st, idx) => {
+        st.lastClass = previousClassLabel;
+        st.promotedFromClass = previousClassLabel;
+        st.promotedAt = promoTimestamp;
+        st.admissionDate = null;
+        st.isPromoted = true;
+        st.classRoom = targetClass._id;
+        if (resolvedSessionId) st.academicSession = resolvedSessionId;
+        st.rollNo = String(nextRoll + idx);
+        st.chargeAdmissionFeeOnPromotion = null;
+        return st.save();
+      })
+    );
+
+    res.status(200).json({
+      success: true,
+      count: studentsToPromote.length,
+      message: `${studentsToPromote.length} student${studentsToPromote.length > 1 ? 's' : ''} promoted from ${previousClassLabel} to ${targetClass.name} - ${targetClass.section}.`,
+    });
+  } catch (error) {
     next(error);
   }
 };

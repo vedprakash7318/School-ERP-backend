@@ -74,6 +74,7 @@ import {
   approveStudent,
   getStudentProfile,
   promoteStudent,
+  promoteClassStudents,
 } from '../controllers/studentController.js';
 
 // Settings & Branding
@@ -177,6 +178,7 @@ router.get('/classes/:id', getClassById);
 router.post('/classes', createClass);
 router.put('/classes/:id', updateClass);
 router.delete('/classes/:id', deleteClass);
+router.post('/classes/:classId/promote-students', promoteClassStudents);
 
 // Subject assignments (placed before /subjects/:id so 'assignments' is not treated as :id)
 router.get('/subjects/assignments', getAssignments);
