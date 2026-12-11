@@ -20,11 +20,13 @@ import {
   getSubscriptionHistory,
 } from '../controllers/subscriptionController.js';
 import { authenticate, authorize } from '../middleware/authMiddleware.js';
+import { responseCacheMiddleware } from '../utils/serverCache.js';
 
 const router = express.Router();
 
 // Apply super admin protection to all routes
 router.use(authenticate, authorize('SUPER_ADMIN'));
+router.use(responseCacheMiddleware({ ttlMs: 30000 }));
 
 // Dashboard stats
 router.get('/stats', getSuperAdminDashboardStats);

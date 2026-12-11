@@ -79,6 +79,10 @@ export const getStudents = async (req, res, next) => {
       studentsQuery = studentsQuery.select(
         'firstName lastName parentName rollNo admissionNo classRoom academicSession status isPromoted promotedFromClass'
       );
+    } else {
+      studentsQuery = studentsQuery.select(
+        'firstName lastName parentName parentPhone rollNo admissionNo classRoom academicSession status isPromoted promotedFromClass createdAt'
+      );
     }
 
     const [total, rawStudents] = await Promise.all([

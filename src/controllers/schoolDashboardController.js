@@ -19,6 +19,13 @@ export const getSchoolDashboardStats = async (req, res, next) => {
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
 
+    const activeSubPromise = req.subscription
+      ? Promise.resolve(req.subscription)
+      : SchoolSubscription.findOne({ school: schoolId })
+          .sort({ createdAt: -1 })
+          .populate('plan')
+          .lean();
+
     const [
       totalStudents,
       pendingAdmissions,
@@ -39,10 +46,7 @@ export const getSchoolDashboardStats = async (req, res, next) => {
       ClassRoom.countDocuments({ school: schoolId }),
       Subject.countDocuments({ school: schoolId }),
       AcademicSession.findOne({ school: schoolId, isActive: true }).lean(),
-      SchoolSubscription.findOne({ school: schoolId })
-        .sort({ createdAt: -1 })
-        .populate('plan')
-        .lean(),
+      activeSubPromise,
       FeePayment.find({
         school: schoolId,
         paymentDate: { $gte: startOfToday },
@@ -50,11 +54,13 @@ export const getSchoolDashboardStats = async (req, res, next) => {
         .select('amountPaid')
         .lean(),
       Student.find({ school: schoolId })
+        .select('firstName lastName admissionNo rollNo status classRoom createdAt isPromoted promotedFromClass')
         .sort({ createdAt: -1 })
         .limit(5)
         .populate('classRoom', 'name section')
         .lean(),
       ClassRoom.find({ school: schoolId })
+        .select('name section capacity roomNumber classTeacher')
         .populate('classTeacher', 'name')
         .limit(6)
         .lean(),

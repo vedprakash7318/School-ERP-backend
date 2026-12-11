@@ -1,5 +1,6 @@
 import express from 'express';
 import { authenticate, authorize, checkActiveSubscription } from '../middleware/authMiddleware.js';
+import { responseCacheMiddleware } from '../utils/serverCache.js';
 import { getSchoolDashboardStats } from '../controllers/schoolDashboardController.js';
 
 // Academic Sessions
@@ -114,6 +115,9 @@ router.use(authenticate, authorize('PRINCIPAL', 'SCHOOL_ADMIN', 'SUPER_ADMIN', '
 
 // Subscription enforcement (Read-only for GET; Mutations blocked if subscription is expired)
 router.use(checkActiveSubscription);
+
+// Per-school read-through RAM cache (automatically invalidated on any write)
+router.use(responseCacheMiddleware({ ttlMs: 45000 }));
 
 // Dashboard stats (always accessible)
 router.get('/dashboard', getSchoolDashboardStats);

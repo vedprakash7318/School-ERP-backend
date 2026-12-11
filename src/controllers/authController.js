@@ -26,7 +26,7 @@ export const login = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Please provide email and password' });
     }
 
-    const user = await User.findOne({ email: email.toLowerCase().trim() }).populate('school');
+    const user = await User.findOne({ email: email.toLowerCase().trim() }).populate('school').lean();
 
     if (!user) {
       return res.status(401).json({ success: false, message: 'Invalid email or password' });
@@ -54,14 +54,15 @@ export const login = async (req, res, next) => {
         school: user.school._id,
       })
         .sort({ createdAt: -1 })
-        .populate('plan');
+        .populate('plan')
+        .lean();
 
       if (!latestSub || latestSub.status === 'EXPIRED' || new Date(latestSub.endDate) < new Date()) {
         isSubscriptionActive = false;
       }
       subscriptionInfo = latestSub
         ? {
-            ...latestSub.toObject(),
+            ...latestSub,
             isExpired: !isSubscriptionActive,
             status: !isSubscriptionActive ? 'EXPIRED' : latestSub.status,
           }

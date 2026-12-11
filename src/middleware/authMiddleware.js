@@ -1,5 +1,8 @@
 import jwt from 'jsonwebtoken';
 import { User, SchoolSubscription } from '../models/index.js';
+import { getCacheValue, setCacheValue } from '../utils/serverCache.js';
+
+const AUTH_CACHE_TTL_MS = 30000;
 
 export const authenticate = async (req, res, next) => {
   try {
@@ -11,10 +14,51 @@ export const authenticate = async (req, res, next) => {
     const token = authHeader.split(' ')[1];
     const decoded = jwt.verify(token, process.env.JWT_SECRET || 'super_secret_school_erp_jwt_key_2026_!@#');
 
-    const userDoc = await User.findById(decoded.id)
+    const authSchoolHint = decoded.schoolId ? String(decoded.schoolId) : '';
+    const cacheKey = authSchoolHint
+      ? `auth:school:${authSchoolHint}:user:${decoded.id}`
+      : `auth:user:${decoded.id}`;
+
+    const cachedAuth = getCacheValue(cacheKey);
+    if (cachedAuth) {
+      if (cachedAuth.user.status === 'BLOCKED') {
+        return res.status(403).json({ success: false, message: 'Your account has been blocked. Please contact Super Admin.' });
+      }
+      if (cachedAuth.user.school?.status === 'BLOCKED') {
+        return res.status(403).json({ success: false, message: 'Your school account is blocked. Contact support.' });
+      }
+
+      if (cachedAuth.subscription) {
+        const sub = cachedAuth.subscription;
+        const isExpired = sub.status === 'EXPIRED' || new Date(sub.endDate) < new Date();
+        req.subscription = {
+          ...sub,
+          isExpired,
+          status: isExpired ? 'EXPIRED' : sub.status,
+        };
+        req.isSubscriptionExpired = isExpired;
+      } else {
+        req.subscription = null;
+        req.isSubscriptionExpired = Boolean(cachedAuth.user.school);
+      }
+
+      req.user = cachedAuth.user;
+      return next();
+    }
+
+    const userPromise = User.findById(decoded.id)
       .select('-password')
-      .populate('school', 'name slug code status admissionPrefix chargeAdmissionFeeOnPromotion')
+      .populate('school', 'name slug code email phone logo status admissionPrefix chargeAdmissionFeeOnPromotion')
       .lean();
+
+    const subPromise = authSchoolHint
+      ? SchoolSubscription.findOne({ school: authSchoolHint })
+          .sort({ createdAt: -1 })
+          .populate('plan', 'name billingCycle durationDays price')
+          .lean()
+      : Promise.resolve(null);
+
+    const [userDoc, preloadedSub] = await Promise.all([userPromise, subPromise]);
 
     if (!userDoc) {
       return res.status(401).json({ success: false, message: 'User not found or token invalid.' });
@@ -34,6 +78,9 @@ export const authenticate = async (req, res, next) => {
         : null,
     };
 
+    let normalizedSub = null;
+    let isExpired = false;
+
     // If user belongs to a school, check school status and active subscription
     if (user.school) {
       if (user.school.status === 'BLOCKED') {
@@ -43,17 +90,19 @@ export const authenticate = async (req, res, next) => {
         user.school.id = user.school._id.toString();
       }
 
-      const latestSub = await SchoolSubscription.findOne({
-        school: user.school._id || user.school,
-      })
-        .sort({ createdAt: -1 })
-        .populate('plan', 'name billingCycle durationDays price')
-        .lean();
+      const resolvedSchoolId = (user.school._id || user.school).toString();
+      const latestSub =
+        preloadedSub && resolvedSchoolId === authSchoolHint
+          ? preloadedSub
+          : await SchoolSubscription.findOne({ school: resolvedSchoolId })
+              .sort({ createdAt: -1 })
+              .populate('plan', 'name billingCycle durationDays price')
+              .lean();
 
-      const isExpired = latestSub
+      isExpired = latestSub
         ? latestSub.status === 'EXPIRED' || new Date(latestSub.endDate) < new Date()
         : true;
-      req.subscription = latestSub
+      normalizedSub = latestSub
         ? {
             ...latestSub,
             id: latestSub._id.toString(),
@@ -61,8 +110,14 @@ export const authenticate = async (req, res, next) => {
             status: isExpired ? 'EXPIRED' : latestSub.status,
           }
         : null;
+      req.subscription = normalizedSub;
       req.isSubscriptionExpired = isExpired;
     }
+
+    const finalCacheKey = user.schoolId
+      ? `auth:school:${user.schoolId}:user:${decoded.id}`
+      : `auth:user:${decoded.id}`;
+    setCacheValue(finalCacheKey, { user, subscription: normalizedSub }, AUTH_CACHE_TTL_MS);
 
     req.user = user;
     next();

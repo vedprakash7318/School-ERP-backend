@@ -1,5 +1,6 @@
 import express from 'express';
 import cors from 'cors';
+import compression from 'compression';
 import morgan from 'morgan';
 import dotenv from 'dotenv';
 import path from 'path';
@@ -12,6 +13,7 @@ import schoolAdminRoutes from './routes/schoolAdminRoutes.js';
 import publicRoutes from './routes/publicRoutes.js';
 import uploadRoutes from './routes/uploadRoutes.js';
 import { errorHandler } from './middleware/errorHandler.js';
+import { responseCacheMiddleware } from './utils/serverCache.js';
 
 dotenv.config();
 
@@ -20,15 +22,21 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 const PORT = process.env.PORT || 5000;
+app.set('etag', false);
 
 // Connect to MongoDB using direct connection string
 connectDB();
 
 // Middlewares
+app.use(compression({ threshold: 512 }));
 app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: '20mb' }));
 app.use(express.urlencoded({ extended: true, limit: '20mb' }));
 app.use(morgan('dev'));
+app.use('/api', (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  next();
+});
 
 // Static file serving for local image/file uploads
 app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
@@ -53,7 +61,7 @@ app.get('/api/health', (req, res) => {
 });
 
 // API Routes
-app.use('/api/public', publicRoutes);
+app.use('/api/public', responseCacheMiddleware({ ttlMs: 30000 }), publicRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/upload', uploadRoutes);
 app.use('/api/super-admin', superAdminRoutes);

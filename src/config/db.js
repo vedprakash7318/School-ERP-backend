@@ -4,9 +4,10 @@ const connectDB = async () => {
   const uri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/school_erp';
   try {
     const conn = await mongoose.connect(uri, {
-      autoIndex: true, // Build indexes automatically
-      maxPoolSize: 20,
-      minPoolSize: 2,
+      autoIndex: process.env.SYNC_INDEXES === 'true',
+      maxPoolSize: 30,
+      minPoolSize: 5,
+      compressors: ['zlib'],
       serverSelectionTimeoutMS: 8000,
       socketTimeoutMS: 30000,
     });
