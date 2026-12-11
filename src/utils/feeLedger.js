@@ -154,3 +154,176 @@ export const computeStudentFeeLedger = ({ student, feeStructure, payments = [], 
     monthlySchedule,
   };
 };
+
+export const formatClassLabel = (classObj) => {
+  if (!classObj || typeof classObj !== 'object' || !classObj.name) return '';
+  return classObj.section ? `${classObj.name} - ${classObj.section}` : classObj.name;
+};
+
+/**
+ * Filter payments belonging only to the student's current class/stage
+ * (excludes payments collected in previous classes prior to promotion).
+ */
+export const filterPaymentsForCurrentClass = ({ student, payments = [], targetSessionId = null }) => {
+  const currentClassId = student?.classRoom?._id
+    ? student.classRoom._id.toString()
+    : student?.classRoom?.toString() || '';
+
+  return payments.filter((p) => {
+    const paymentClassId = p.classRoom?._id
+      ? p.classRoom._id.toString()
+      : p.classRoom?.toString() || '';
+
+    if (paymentClassId && currentClassId) {
+      if (paymentClassId !== currentClassId) return false;
+      if (
+        student?.isPromoted &&
+        student?.promotedAt &&
+        new Date(p.paymentDate) < new Date(student.promotedAt) &&
+        !p.isPromotedAtPayment
+      ) {
+        return false;
+      }
+      return true;
+    }
+
+    if (
+      targetSessionId &&
+      p.academicSession &&
+      (p.academicSession._id || p.academicSession).toString() !== targetSessionId.toString()
+    ) {
+      return false;
+    }
+
+    if (student?.isPromoted && student?.promotedAt && new Date(p.paymentDate) < new Date(student.promotedAt)) {
+      return false;
+    }
+
+    return true;
+  });
+};
+
+/**
+ * Resolve the class name a payment belongs to (snapshot first, then chronological
+ * promotionHistory / promotedFromClass fallback for legacy payments).
+ */
+export const resolvePaymentClassMeta = (payment, student) => {
+  const currentClassName = formatClassLabel(student?.classRoom) || '';
+  let paymentClassName = (payment?.className || '').trim();
+
+  if (!paymentClassName && payment?.classRoom && typeof payment.classRoom === 'object' && payment.classRoom.name) {
+    paymentClassName = formatClassLabel(payment.classRoom);
+  }
+
+  const pTime = payment?.paymentDate ? new Date(payment.paymentDate).getTime() : 0;
+
+  if (!paymentClassName && Array.isArray(student?.promotionHistory) && student.promotionHistory.length > 0 && pTime) {
+    const sortedHistory = [...student.promotionHistory].sort(
+      (a, b) => new Date(a.promotedAt).getTime() - new Date(b.promotedAt).getTime()
+    );
+    const matchedStep = sortedHistory.find((step) => pTime < new Date(step.promotedAt).getTime());
+    if (matchedStep?.fromClassName) {
+      paymentClassName = matchedStep.fromClassName;
+    }
+  }
+
+  if (
+    !paymentClassName &&
+    student?.isPromoted &&
+    student?.promotedAt &&
+    pTime &&
+    pTime < new Date(student.promotedAt).getTime() &&
+    student?.promotedFromClass
+  ) {
+    paymentClassName = student.promotedFromClass;
+  }
+
+  if (!paymentClassName) {
+    paymentClassName = currentClassName || student?.promotedFromClass || 'N/A';
+  }
+
+  const wasPromotedAfterPayment = Boolean(
+    currentClassName &&
+      paymentClassName &&
+      paymentClassName !== 'N/A' &&
+      currentClassName !== paymentClassName
+  );
+
+  return {
+    paymentClassName,
+    currentClassName,
+    wasPromotedAfterPayment,
+  };
+};
+
+/**
+ * Compute fee summary for a previous class before/at promotion time so we clearly
+ * show whether previous class dues were cleared ("No Due") or had remaining dues.
+ */
+export const buildPreviousClassFeeSummary = ({
+  student,
+  fromClassId = null,
+  fromClassName = '',
+  beforeDate = null,
+  payments = [],
+  feeStructure = null,
+  school = null,
+}) => {
+  const targetClassId = fromClassId ? fromClassId.toString() : '';
+  const cutoffTime = beforeDate ? new Date(beforeDate).getTime() : null;
+
+  const prevPayments = payments.filter((p) => {
+    const pClassId = p.classRoom?._id ? p.classRoom._id.toString() : p.classRoom?.toString() || '';
+    if (targetClassId && pClassId) {
+      return pClassId === targetClassId;
+    }
+    if (cutoffTime && p.paymentDate) {
+      return new Date(p.paymentDate).getTime() < cutoffTime;
+    }
+    return false;
+  });
+
+  const totalPaid = prevPayments.reduce((sum, p) => sum + (Number(p.amountPaid) || 0), 0);
+
+  if (!feeStructure) {
+    return {
+      className: fromClassName,
+      totalAnnualFee: totalPaid,
+      dueTillDate: totalPaid,
+      totalPaid,
+      pendingDue: 0,
+      sessionBalanceDue: 0,
+      isCleared: true,
+      statusLabel: totalPaid > 0 ? 'Paid • No Due' : 'No Due',
+    };
+  }
+
+  const ledger = computeStudentFeeLedger({
+    student: {
+      ...(typeof student?.toObject === 'function' ? student.toObject() : student),
+      isPromoted: false,
+    },
+    feeStructure,
+    payments: prevPayments,
+    school,
+  });
+
+  const isCleared = ledger.pendingDue === 0;
+  let statusLabel = 'Pending Due';
+  if (ledger.sessionBalanceDue === 0) {
+    statusLabel = 'All Fees Cleared (No Due)';
+  } else if (ledger.pendingDue === 0) {
+    statusLabel = 'No Due Till Date';
+  }
+
+  return {
+    className: fromClassName,
+    totalAnnualFee: ledger.totalAnnualFee,
+    dueTillDate: ledger.dueTillDate,
+    totalPaid: ledger.totalPaid,
+    pendingDue: ledger.pendingDue,
+    sessionBalanceDue: ledger.sessionBalanceDue,
+    isCleared,
+    statusLabel,
+  };
+};

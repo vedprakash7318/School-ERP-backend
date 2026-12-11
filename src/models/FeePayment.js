@@ -12,6 +12,14 @@ const feePaymentSchema = new mongoose.Schema(
       ref: 'Student',
       required: true,
     },
+    classRoom: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'ClassRoom',
+      default: null,
+    },
+    className: { type: String, trim: true, default: '' },
+    rollNo: { type: String, trim: true, default: '' },
+    isPromotedAtPayment: { type: Boolean, default: false },
     academicSession: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'AcademicSession',
@@ -41,6 +49,7 @@ const feePaymentSchema = new mongoose.Schema(
         if (ret._id) ret.id = ret._id.toString();
         if (ret.school) ret.schoolId = ret.school.toString();
         if (ret.student) ret.studentId = ret.student.toString();
+        if (ret.classRoom) ret.classId = ret.classRoom.toString();
         if (ret.academicSession) ret.academicSessionId = ret.academicSession.toString();
         return ret;
       },
@@ -57,6 +66,7 @@ const feePaymentSchema = new mongoose.Schema(
 
 feePaymentSchema.index({ school: 1, receiptNo: 1 }, { unique: true });
 feePaymentSchema.index({ school: 1, student: 1, paymentDate: -1 });
+feePaymentSchema.index({ school: 1, student: 1, classRoom: 1 });
 feePaymentSchema.index({ school: 1, paymentDate: -1 });
 feePaymentSchema.index({ school: 1, createdAt: -1 });
 feePaymentSchema.index({ school: 1, paymentMode: 1, createdAt: -1 });

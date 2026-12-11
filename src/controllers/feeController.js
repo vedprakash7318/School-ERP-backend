@@ -7,7 +7,13 @@ import {
   AcademicSession,
 } from '../models/index.js';
 import { getSchoolId } from '../utils/schoolHelper.js';
-import { computeStudentFeeLedger } from '../utils/feeLedger.js';
+import {
+  computeStudentFeeLedger,
+  filterPaymentsForCurrentClass,
+  formatClassLabel,
+  resolvePaymentClassMeta,
+  buildPreviousClassFeeSummary,
+} from '../utils/feeLedger.js';
 
 // Helper to convert number to words for printable fee receipts
 export function numberToWords(num) {
@@ -210,9 +216,15 @@ export const collectFee = async (req, res, next) => {
     const count = await FeePayment.countDocuments({ school: schoolId });
     const receiptNo = `${school.admissionPrefix || 'DPS'}-REC-${year}-${String(count + 1).padStart(4, '0')}`;
 
+    const snapshotClassLabel = formatClassLabel(student.classRoom);
+
     const payment = await FeePayment.create({
       school: schoolId,
       student: studentId,
+      classRoom: student.classRoom?._id || student.classRoom || null,
+      className: snapshotClassLabel,
+      rollNo: student.rollNo || '',
+      isPromotedAtPayment: Boolean(student.isPromoted),
       academicSession: academicSessionId || student.academicSession,
       receiptNo,
       amountPaid: parseFloat(amountPaid),
@@ -235,9 +247,14 @@ export const collectFee = async (req, res, next) => {
         path: 'student',
         populate: { path: 'classRoom', select: 'name section' },
       })
+      .populate('classRoom', 'name section')
       .populate('academicSession', 'name');
 
     const paymentData = populatedPayment.toObject();
+    const classMeta = resolvePaymentClassMeta(paymentData, paymentData.student);
+    paymentData.paymentClassName = classMeta.paymentClassName;
+    paymentData.currentClassName = classMeta.currentClassName;
+    paymentData.wasPromotedAfterPayment = classMeta.wasPromotedAfterPayment;
     paymentData.amountInWords = numberToWords(paymentData.amountPaid);
     paymentData.school = {
       name: school.name,
@@ -301,17 +318,22 @@ export const getFeeReceipts = async (req, res, next) => {
         .limit(limit)
         .populate({
           path: 'student',
-          select: 'firstName lastName admissionNo rollNo',
+          select: 'firstName lastName admissionNo rollNo isPromoted promotedFromClass promotedAt promotionHistory',
           populate: { path: 'classRoom', select: 'name section' },
         })
+        .populate('classRoom', 'name section')
         .populate('academicSession', 'name')
         .lean(),
     ]);
 
     const dataWithWords = payments.map((p) => {
+      const classMeta = resolvePaymentClassMeta(p, p.student);
       return {
         ...p,
         id: p._id.toString(),
+        paymentClassName: classMeta.paymentClassName,
+        currentClassName: classMeta.currentClassName,
+        wasPromotedAfterPayment: classMeta.wasPromotedAfterPayment,
         amountInWords: numberToWords(p.amountPaid),
       };
     });
@@ -348,8 +370,9 @@ export const getReceiptDetails = async (req, res, next) => {
           path: 'student',
           populate: { path: 'classRoom', select: 'name section' },
         })
+        .populate('classRoom', 'name section')
         .populate('academicSession', 'name'),
-      School.findById(schoolId).select('name logo address phone email code city'),
+      School.findById(schoolId).select('name logo address phone email code city chargeAdmissionFeeOnPromotion'),
     ]);
 
     if (!payment) {
@@ -357,6 +380,44 @@ export const getReceiptDetails = async (req, res, next) => {
     }
 
     const receipt = payment.toObject();
+    const classMeta = resolvePaymentClassMeta(receipt, receipt.student);
+    receipt.paymentClassName = classMeta.paymentClassName;
+    receipt.currentClassName = classMeta.currentClassName;
+    receipt.wasPromotedAfterPayment = classMeta.wasPromotedAfterPayment;
+
+    // Attach previous-class clearance summary when viewing an old or promoted student's receipt
+    if (receipt.student?.isPromoted) {
+      const studentObj = receipt.student;
+      const latestHistory =
+        Array.isArray(studentObj.promotionHistory) && studentObj.promotionHistory.length > 0
+          ? studentObj.promotionHistory[studentObj.promotionHistory.length - 1]
+          : null;
+
+      if (latestHistory?.previousFeeSummary) {
+        receipt.previousClassFeeSummary = {
+          className: latestHistory.fromClassName || studentObj.promotedFromClass,
+          ...latestHistory.previousFeeSummary,
+        };
+      } else if (studentObj.promotedFromClass) {
+        const prevClassBaseName = studentObj.promotedFromClass.split(' - ')[0].trim();
+        const [allStudentPayments, prevStructure] = await Promise.all([
+          FeePayment.find({ school: schoolId, student: studentObj._id }).lean(),
+          FeeStructure.findOne({
+            school: schoolId,
+            className: prevClassBaseName,
+          }).lean(),
+        ]);
+        receipt.previousClassFeeSummary = buildPreviousClassFeeSummary({
+          student: studentObj,
+          fromClassName: studentObj.promotedFromClass,
+          beforeDate: studentObj.promotedAt,
+          payments: allStudentPayments,
+          feeStructure: prevStructure,
+          school,
+        });
+      }
+    }
+
     receipt.amountInWords = numberToWords(receipt.amountPaid);
     receipt.school = school;
 
@@ -399,21 +460,51 @@ export const getStudentFeeLedger = async (req, res, next) => {
       });
     }
 
-    const ledgerPayments = payments.filter((p) => {
-      if (
-        targetSessionId &&
-        p.academicSession &&
-        p.academicSession.toString() !== targetSessionId.toString()
-      ) {
-        return false;
-      }
-      if (student.isPromoted && student.promotedAt && new Date(p.paymentDate) < new Date(student.promotedAt)) {
-        return false;
-      }
-      return true;
-    });
+    const ledgerPayments = filterPaymentsForCurrentClass({ student, payments, targetSessionId });
 
     const ledger = computeStudentFeeLedger({ student, feeStructure, payments: ledgerPayments, school });
+
+    const enrichedPayments = payments.map((p) => {
+      const obj = p.toObject();
+      const classMeta = resolvePaymentClassMeta(obj, student);
+      obj.paymentClassName = classMeta.paymentClassName;
+      obj.currentClassName = classMeta.currentClassName;
+      obj.wasPromotedAfterPayment = classMeta.wasPromotedAfterPayment;
+      obj.amountInWords = numberToWords(obj.amountPaid);
+      return obj;
+    });
+
+    let promotionHistory = Array.isArray(student.promotionHistory)
+      ? student.promotionHistory.map((h) => (typeof h.toObject === 'function' ? h.toObject() : h))
+      : [];
+
+    if (student.isPromoted && promotionHistory.length === 0 && student.promotedFromClass) {
+      const prevClassBase = student.promotedFromClass.split(' - ')[0].trim();
+      const prevFeeStructure = prevClassBase
+        ? await FeeStructure.findOne({
+            school: schoolId,
+            ...(targetSessionId ? { academicSession: targetSessionId } : {}),
+            className: prevClassBase,
+          })
+        : null;
+      const prevSummary = buildPreviousClassFeeSummary({
+        student,
+        fromClassName: student.promotedFromClass,
+        beforeDate: student.promotedAt,
+        payments,
+        feeStructure: prevFeeStructure,
+        school,
+      });
+      promotionHistory = [
+        {
+          fromClassName: student.promotedFromClass,
+          toClassName: formatClassLabel(student.classRoom),
+          toRollNo: student.rollNo || '',
+          promotedAt: student.promotedAt,
+          previousFeeSummary: prevSummary,
+        },
+      ];
+    }
 
     res.status(200).json({
       success: true,
@@ -422,11 +513,8 @@ export const getStudentFeeLedger = async (req, res, next) => {
         school,
         feeStructure,
         ...ledger,
-        payments: payments.map((p) => {
-          const obj = p.toObject();
-          obj.amountInWords = numberToWords(obj.amountPaid);
-          return obj;
-        }),
+        promotionHistory,
+        payments: enrichedPayments,
         summary: {
           totalAnnualFee: ledger.totalAnnualFee,
           dueTillDate: ledger.dueTillDate,

@@ -10,7 +10,13 @@ import {
 } from '../models/index.js';
 import { numberToWords } from './feeController.js';
 import { getSchoolId } from '../utils/schoolHelper.js';
-import { computeStudentFeeLedger } from '../utils/feeLedger.js';
+import {
+  computeStudentFeeLedger,
+  filterPaymentsForCurrentClass,
+  formatClassLabel,
+  resolvePaymentClassMeta,
+  buildPreviousClassFeeSummary,
+} from '../utils/feeLedger.js';
 
 // Get Students list with server-side pagination, search, class filter, session filter, and status filter
 export const getStudents = async (req, res, next) => {
@@ -71,7 +77,7 @@ export const getStudents = async (req, res, next) => {
 
     if (isCompact) {
       studentsQuery = studentsQuery.select(
-        'firstName lastName parentName rollNo admissionNo classRoom academicSession status isPromoted'
+        'firstName lastName parentName rollNo admissionNo classRoom academicSession status isPromoted promotedFromClass'
       );
     }
 
@@ -599,19 +605,7 @@ export const getStudentProfile = async (req, res, next) => {
       });
     }
 
-    const ledgerPayments = payments.filter((p) => {
-      if (
-        targetSessionId &&
-        p.academicSession &&
-        p.academicSession.toString() !== targetSessionId.toString()
-      ) {
-        return false;
-      }
-      if (student.isPromoted && student.promotedAt && new Date(p.paymentDate) < new Date(student.promotedAt)) {
-        return false;
-      }
-      return true;
-    });
+    const ledgerPayments = filterPaymentsForCurrentClass({ student, payments, targetSessionId });
 
     // Fetch subjects assigned to this classroom
     let subjects = [];
@@ -626,9 +620,45 @@ export const getStudentProfile = async (req, res, next) => {
 
     const formattedPayments = payments.map((p) => {
       const obj = p.toObject();
+      const classMeta = resolvePaymentClassMeta(obj, student);
+      obj.paymentClassName = classMeta.paymentClassName;
+      obj.currentClassName = classMeta.currentClassName;
+      obj.wasPromotedAfterPayment = classMeta.wasPromotedAfterPayment;
       obj.amountInWords = numberToWords(obj.amountPaid);
       return obj;
     });
+
+    let promotionHistory = Array.isArray(student.promotionHistory)
+      ? student.promotionHistory.map((h) => (typeof h.toObject === 'function' ? h.toObject() : h))
+      : [];
+
+    if (student.isPromoted && promotionHistory.length === 0 && student.promotedFromClass) {
+      const prevClassBase = student.promotedFromClass.split(' - ')[0].trim();
+      const prevStructure = prevClassBase
+        ? await FeeStructure.findOne({
+            school: schoolId,
+            ...(targetSessionId ? { academicSession: targetSessionId } : {}),
+            className: prevClassBase,
+          })
+        : null;
+      const prevSummary = buildPreviousClassFeeSummary({
+        student,
+        fromClassName: student.promotedFromClass,
+        beforeDate: student.promotedAt,
+        payments,
+        feeStructure: prevStructure,
+        school,
+      });
+      promotionHistory = [
+        {
+          fromClassName: student.promotedFromClass,
+          toClassName: formatClassLabel(student.classRoom),
+          toRollNo: student.rollNo || '',
+          promotedAt: student.promotedAt,
+          previousFeeSummary: prevSummary,
+        },
+      ];
+    }
 
     const ledger = computeStudentFeeLedger({ student, feeStructure, payments: ledgerPayments, school });
 
@@ -646,6 +676,7 @@ export const getStudentProfile = async (req, res, next) => {
 
     const fees = {
       ...ledger,
+      promotionHistory,
       payments: formattedPayments,
       feeStructure,
     };
@@ -684,6 +715,7 @@ export const getStudentProfile = async (req, res, next) => {
       data: {
         student,
         isClassTeacher,
+        promotionHistory,
         school,
         feeStructure,
         payments: formattedPayments,
@@ -821,11 +853,58 @@ export const promoteStudent = async (req, res, next) => {
       ? `${student.classRoom.name}${student.classRoom.section ? ` - ${student.classRoom.section}` : ''}`
       : student.lastClass || '';
     const promoTimestamp = promotionDate ? new Date(promotionDate) : new Date();
+    const targetClassLabel = formatClassLabel(targetClass);
+
+    // Snapshot previous class fee clearance before shifting classRoom
+    const prevSessionId = student.academicSession || resolvedSessionId;
+    const prevClassNameBase = student.classRoom?.name || previousClassLabel.split(' - ')[0].trim();
+    const [prevFeeStructure, studentPayments, schoolDoc] = await Promise.all([
+      prevClassNameBase && prevSessionId
+        ? FeeStructure.findOne({
+            school: schoolId,
+            academicSession: prevSessionId,
+            className: prevClassNameBase,
+          }).lean()
+        : Promise.resolve(null),
+      FeePayment.find({ school: schoolId, student: student._id }).lean(),
+      School.findById(schoolId).select('chargeAdmissionFeeOnPromotion').lean(),
+    ]);
+
+    const prevPaymentsForClass = filterPaymentsForCurrentClass({
+      student,
+      payments: studentPayments,
+      targetSessionId: prevSessionId,
+    });
+    const previousFeeSummary = buildPreviousClassFeeSummary({
+      student,
+      fromClassId: student.classRoom?._id || student.classRoom,
+      fromClassName: previousClassLabel,
+      beforeDate: promoTimestamp,
+      payments: prevPaymentsForClass,
+      feeStructure: prevFeeStructure,
+      school: schoolDoc,
+    });
+
+    if (!Array.isArray(student.promotionHistory)) {
+      student.promotionHistory = [];
+    }
+    student.promotionHistory.push({
+      fromClassId: student.classRoom?._id || null,
+      fromClassName: previousClassLabel,
+      fromRollNo: student.rollNo || '',
+      toClassId: targetClass._id,
+      toClassName: targetClassLabel,
+      toRollNo: finalRollNo,
+      academicSession: resolvedSessionId,
+      promotedAt: promoTimestamp,
+      promotedBy: req.user?._id || null,
+      promotedByName: req.user?.name || '',
+      previousFeeSummary,
+    });
 
     student.lastClass = previousClassLabel;
     student.promotedFromClass = previousClassLabel;
     student.promotedAt = promoTimestamp;
-    student.admissionDate = null; // Promoted students always compute monthly fee from session start (April)
     student.isPromoted = true;
     student.classRoom = targetClass._id;
     student.academicSession = resolvedSessionId;
@@ -927,19 +1006,74 @@ export const promoteClassStudents = async (req, res, next) => {
     }
 
     const previousClassLabel = `${sourceClass.name}${sourceClass.section ? ` - ${sourceClass.section}` : ''}`;
+    const targetClassLabel = formatClassLabel(targetClass);
     const promoTimestamp = new Date();
     let nextRoll = maxRoll + 1;
 
+    const batchIds = studentsToPromote.map((s) => s._id);
+    const prevSessLookup = resolvedSessionId || studentsToPromote[0]?.academicSession || null;
+    const [sourceFeeStructure, allBatchPayments, schoolDoc] = await Promise.all([
+      prevSessLookup
+        ? FeeStructure.findOne({
+            school: schoolId,
+            academicSession: prevSessLookup,
+            className: sourceClass.name,
+          }).lean()
+        : Promise.resolve(null),
+      FeePayment.find({ school: schoolId, student: { $in: batchIds } }).lean(),
+      School.findById(schoolId).select('chargeAdmissionFeeOnPromotion').lean(),
+    ]);
+
+    const paymentsByStudent = new Map();
+    for (const p of allBatchPayments) {
+      const sid = p.student.toString();
+      if (!paymentsByStudent.has(sid)) paymentsByStudent.set(sid, []);
+      paymentsByStudent.get(sid).push(p);
+    }
+
     await Promise.all(
       studentsToPromote.map((st, idx) => {
+        const sPayments = paymentsByStudent.get(st._id.toString()) || [];
+        const sPrevPayments = filterPaymentsForCurrentClass({
+          student: { ...st.toObject(), classRoom: sourceClass },
+          payments: sPayments,
+          targetSessionId: st.academicSession || prevSessLookup,
+        });
+        const previousFeeSummary = buildPreviousClassFeeSummary({
+          student: st,
+          fromClassId: sourceClass._id,
+          fromClassName: previousClassLabel,
+          beforeDate: promoTimestamp,
+          payments: sPrevPayments,
+          feeStructure: sourceFeeStructure,
+          school: schoolDoc,
+        });
+        const assignedRoll = String(nextRoll + idx);
+
+        if (!Array.isArray(st.promotionHistory)) {
+          st.promotionHistory = [];
+        }
+        st.promotionHistory.push({
+          fromClassId: sourceClass._id,
+          fromClassName: previousClassLabel,
+          fromRollNo: st.rollNo || '',
+          toClassId: targetClass._id,
+          toClassName: targetClassLabel,
+          toRollNo: assignedRoll,
+          academicSession: resolvedSessionId || st.academicSession || null,
+          promotedAt: promoTimestamp,
+          promotedBy: req.user?._id || null,
+          promotedByName: req.user?.name || '',
+          previousFeeSummary,
+        });
+
         st.lastClass = previousClassLabel;
         st.promotedFromClass = previousClassLabel;
         st.promotedAt = promoTimestamp;
-        st.admissionDate = null;
         st.isPromoted = true;
         st.classRoom = targetClass._id;
         if (resolvedSessionId) st.academicSession = resolvedSessionId;
-        st.rollNo = String(nextRoll + idx);
+        st.rollNo = assignedRoll;
         st.chargeAdmissionFeeOnPromotion = null;
         return st.save();
       })
